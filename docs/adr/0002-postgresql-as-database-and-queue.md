@@ -1,0 +1,39 @@
+# ADR 0002: PostgreSQL as the database and the job queue
+
+- Status: Accepted
+- Date: 2026-12-06
+- Deciders: Diego Ayala
+
+## Context
+
+Workflow steps call external services and LLMs. They can be slow, fail, and need retries. Executing them inside an HTTP request would produce timeouts, no durability, and a poor user experience.
+
+The project must run locally at zero cost and avoid infrastructure that is not yet justified. Redis and a separate broker would add another service to install, operate, and explain.
+
+## Decision
+
+Use PostgreSQL as the source of truth and as the initial job queue.
+
+- Execution state lives in `workflow_runs` and `step_runs`.
+- A worker claims pending steps with `SELECT ... FOR UPDATE SKIP LOCKED`.
+- Enqueueing happens in the same transaction as the state change, avoiding dual writes.
+- Steps have attempts, timeouts, backoff with jitter, and a terminal failed state.
+- A heartbeat and visibility timeout allow recovery when a worker dies.
+- Side effects must be idempotent because delivery is at-least-once.
+
+The worker is the same codebase, started with a management command. It is not a paid service.
+
+## Alternatives considered
+
+- **Celery + Redis.** Rejected for V1: extra broker and operational surface for a workload that PostgreSQL can handle. Revisit if schedules, priorities, rate limiting, or high throughput demand it.
+- **Cloud queue (SQS, Cloud Tasks).** Rejected: cost and vendor coupling; unnecessary locally.
+- **Synchronous execution in the request.** Rejected: no retries, timeouts, or durability.
+- **Temporal.** Rejected for now: excellent for complex durable workflows, but too heavy for the first version.
+
+## Consequences
+
+- One fewer service and a fully local development stack.
+- Transactional enqueue and simple debugging with SQL.
+- We own the worker logic and must test claiming, retries, and crash recovery.
+- PostgreSQL polling is adequate for the expected volume; it is not a high-throughput message bus.
+- The queue can be replaced behind a small interface if scale requires it.
