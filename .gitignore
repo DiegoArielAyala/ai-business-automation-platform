@@ -15,8 +15,7 @@ local_settings.py
 staticfiles/
 media/
 
-# Generated assets
-static/css/app.css
+# Local tooling
 bin/
 
 # Environment

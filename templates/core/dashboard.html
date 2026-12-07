@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Dashboard | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="card">
+  <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Workspace</p>
+  <h1 class="mt-2 text-3xl font-semibold tracking-tight">Dashboard</h1>
+
+  {% if organization %}
+    <p class="mt-6 text-slate-600">
+      Active organization: <span class="font-semibold text-slate-900">{{ organization.name }}</span>
+    </p>
+    <p class="mt-2 max-w-2xl text-sm text-slate-500">
+      This workspace is isolated by organization. Workflows, executions, and AI steps
+      arrive in the next phases.
+    </p>
+  {% else %}
+    <p class="mt-6 text-slate-600">
+      No active organization was found for this account.
+    </p>
+  {% endif %}
+</div>
+{% endblock %}

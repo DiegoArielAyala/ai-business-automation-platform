@@ -1,0 +1,44 @@
+{% load static %}
+<!doctype html>
+<html lang="en" class="h-full">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}AI Business Automation Platform{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  </head>
+  <body class="min-h-full bg-slate-50 text-slate-900 antialiased">
+    <nav class="border-b border-slate-800 bg-slate-900 text-white">
+      <div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+        <a href="{% url 'core:dashboard' %}" class="text-sm font-semibold tracking-tight">
+          AI Business Automation Platform
+        </a>
+        <div class="flex items-center gap-4 text-sm">
+          {% if request.user.is_authenticated %}
+            <span class="hidden text-slate-400 sm:inline">{{ request.user.email }}</span>
+            <form method="post" action="{% url 'accounts:logout' %}">
+              {% csrf_token %}
+              <button type="submit" class="btn-secondary">Log out</button>
+            </form>
+          {% else %}
+            <a href="{% url 'accounts:login' %}" class="text-slate-300 transition hover:text-white">Log in</a>
+            <a href="{% url 'accounts:signup' %}" class="rounded-lg bg-white px-3 py-1.5 font-medium text-slate-900 transition hover:bg-slate-200">Sign up</a>
+          {% endif %}
+        </div>
+      </div>
+    </nav>
+
+    <main class="mx-auto max-w-6xl px-6 py-10">
+      {% if messages %}
+        <div class="mb-6 space-y-2">
+          {% for message in messages %}
+            <div class="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </body>
+</html>
