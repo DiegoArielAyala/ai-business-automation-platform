@@ -15,7 +15,7 @@ A separate SPA would add API authentication, client state, CORS, a second deploy
 Use Django templates with HTMX for partial updates and Tailwind CSS for styling.
 
 - Authentication uses Django sessions; no JWT in V1.
-- HTMX is vendored locally, not loaded from a CDN.
+- HTMX will be vendored locally, not loaded from a CDN, when the first interactive partial is introduced.
 - Tailwind is compiled with its standalone CLI, so Node is not required.
 - Pages work without JavaScript where practical; HTMX enhances them.
 - A visual workflow canvas is out of scope. If it is added later, React can be introduced for that screen only.
