@@ -24,6 +24,7 @@ DJANGO_APPS = [
 LOCAL_APPS = [
     "apps.core",
     "apps.accounts",
+    "apps.workflows",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + LOCAL_APPS
