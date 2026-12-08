@@ -15,6 +15,7 @@
         </a>
         <div class="flex items-center gap-4 text-sm">
           {% if request.user.is_authenticated %}
+            <a href="{% url 'workflows:list' %}" class="text-slate-300 transition hover:text-white">Workflows</a>
             <span class="hidden text-slate-400 sm:inline">{{ request.user.email }}</span>
             <form method="post" action="{% url 'accounts:logout' %}">
               {% csrf_token %}

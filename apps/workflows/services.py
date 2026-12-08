@@ -23,6 +23,18 @@ def create_workflow(*, organization, name, description=""):
 
 
 @transaction.atomic
+def create_workflow_with_version(*, organization, name, description, definition):
+    """Create a workflow and its first version as one atomic operation."""
+    workflow = create_workflow(organization=organization, name=name, description=description)
+    create_workflow_version(
+        organization=organization,
+        workflow_id=workflow.id,
+        definition=definition,
+    )
+    return workflow
+
+
+@transaction.atomic
 def create_workflow_version(*, organization, workflow_id, definition):
     """Create the next immutable version of a workflow.
 

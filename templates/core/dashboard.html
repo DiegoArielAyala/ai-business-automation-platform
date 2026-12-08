@@ -10,9 +10,12 @@
       Active organization: <span class="font-semibold text-slate-900">{{ organization.name }}</span>
     </p>
     <p class="mt-2 max-w-2xl text-sm text-slate-500">
-      This workspace is isolated by organization. Workflows, executions, and AI steps
-      arrive in the next phases.
+      This workspace is isolated by organization. Create a workflow to classify inbound
+      leads and notify your team.
     </p>
+    <a href="{% url 'workflows:list' %}" class="mt-6 inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700">
+      View workflows
+    </a>
   {% else %}
     <p class="mt-6 text-slate-600">
       No active organization was found for this account.

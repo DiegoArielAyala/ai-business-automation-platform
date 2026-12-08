@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ workflow.name }} | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="flex items-start justify-between gap-4">
+  <div>
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Workflow</p>
+    <h1 class="mt-1 text-3xl font-semibold tracking-tight">{{ workflow.name }}</h1>
+    {% if workflow.description %}
+      <p class="mt-2 text-sm text-slate-500">{{ workflow.description }}</p>
+    {% endif %}
+  </div>
+  <a href="{% url 'workflows:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+</div>
+
+{% if version %}
+  <div class="mt-8 grid gap-6 lg:grid-cols-3">
+    <div class="card lg:col-span-1">
+      <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Version</p>
+      <p class="mt-2 text-2xl font-semibold tracking-tight">v{{ version.version_number }}</p>
+
+      <dl class="mt-6 space-y-4 text-sm">
+        <div>
+          <dt class="text-slate-500">Schema version</dt>
+          <dd class="font-medium text-slate-900">{{ version.schema_version }}</dd>
+        </div>
+        <div>
+          <dt class="text-slate-500">Created</dt>
+          <dd class="font-medium text-slate-900">{{ version.created_at|date:"Y-m-d H:i" }}</dd>
+        </div>
+        <div>
+          <dt class="text-slate-500">Checksum</dt>
+          <dd class="break-all font-mono text-xs text-slate-700">{{ version.checksum }}</dd>
+        </div>
+        <div>
+          <dt class="text-slate-500">Organization</dt>
+          <dd class="font-medium text-slate-900">{{ organization.name }}</dd>
+        </div>
+      </dl>
+    </div>
+
+    <div class="card lg:col-span-2">
+      <div class="flex items-center justify-between gap-4">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Definition</p>
+        <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Immutable</span>
+      </div>
+      <pre class="mt-4 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-slate-100">{{ version.definition|pprint }}</pre>
+    </div>
+  </div>
+{% else %}
+  <div class="card mt-8">
+    <p class="text-slate-600">This workflow has no versions yet.</p>
+  </div>
+{% endif %}
+{% endblock %}

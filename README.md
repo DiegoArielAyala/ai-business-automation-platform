@@ -2,7 +2,7 @@
 
 A SaaS platform to automate business processes with integrations, workflows, and AI.
 
-> Status: Phase 1 (foundation) complete. The first vertical will be lead triage. The application is not deployed and is not production-ready.
+> Status: Phase 2 in progress (workflow modeling and management). The first vertical will be lead triage. The application is not deployed and is not production-ready.
 
 ## What it does (V1)
 
@@ -17,6 +17,8 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Organization created at signup; the first user is the owner.
 - Row-level tenancy with explicit organization scoping.
 - Session-based active organization resolved against a valid membership on every request.
+- Linear workflow creation (AI step followed by Slack or HTTP) with immutable, validated versions.
+- Workflow list and read-only detail views showing the stored definition.
 - Health endpoint at `/health/`.
 - Minimal responsive UI with Tailwind CSS.
 - Test suite and GitHub Actions CI.
@@ -74,7 +76,7 @@ The deliberate trade-off is explicitness over hidden ORM magic. A missing filter
 
 ## Workflow schema versioning
 
-Workflows will be stored as immutable, validated versions (ADR 0004):
+Workflows are stored as immutable, validated versions (ADR 0004):
 
 - `Workflow` holds identity.
 - `WorkflowVersion` holds an immutable JSONB definition with a `schema_version`.

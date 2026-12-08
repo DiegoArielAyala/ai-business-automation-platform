@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Workflows | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+  <div>
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Workspace</p>
+    <h1 class="mt-1 text-3xl font-semibold tracking-tight">Workflows</h1>
+    <p class="mt-2 text-sm text-slate-500">Automations owned by {{ organization.name }}.</p>
+  </div>
+  <a href="{% url 'workflows:create' %}" class="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700">
+    New workflow
+  </a>
+</div>
+
+<div class="mt-8">
+  {% if workflows %}
+    <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <table class="min-w-full divide-y divide-slate-200 text-sm">
+        <thead class="bg-slate-50 text-left text-xs uppercase tracking-wider text-slate-500">
+          <tr>
+            <th class="px-6 py-3 font-semibold">Name</th>
+            <th class="px-6 py-3 font-semibold">Latest version</th>
+            <th class="px-6 py-3 font-semibold">Status</th>
+            <th class="px-6 py-3 font-semibold">Created</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for workflow in workflows %}
+            <tr>
+              <td class="px-6 py-4">
+                <a href="{% url 'workflows:detail' workflow.id %}" class="link">{{ workflow.name }}</a>
+                {% if workflow.description %}
+                  <p class="mt-1 text-slate-500">{{ workflow.description }}</p>
+                {% endif %}
+              </td>
+              <td class="px-6 py-4 text-slate-600">
+                {% with version=workflow.versions.first %}
+                  {% if version %}v{{ version.version_number }}{% else %}-{% endif %}
+                {% endwith %}
+              </td>
+              <td class="px-6 py-4">
+                {% if workflow.is_active %}
+                  <span class="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">Active</span>
+                {% else %}
+                  <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Inactive</span>
+                {% endif %}
+              </td>
+              <td class="px-6 py-4 text-slate-500">{{ workflow.created_at|date:"Y-m-d" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card text-center">
+      <p class="text-slate-600">No workflows yet.</p>
+      <p class="mt-2 text-sm text-slate-500">Create a workflow to classify leads and notify your team.</p>
+      <a href="{% url 'workflows:create' %}" class="mt-6 inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700">
+        Create the first workflow
+      </a>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}New workflow | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-3xl">
+  <div class="flex items-start justify-between gap-4">
+    <div>
+      <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Workflows</p>
+      <h1 class="mt-1 text-3xl font-semibold tracking-tight">New workflow</h1>
+      <p class="mt-2 text-sm text-slate-500">
+        Define a linear flow: the AI classifies the lead, then an action notifies your tools.
+      </p>
+    </div>
+    <a href="{% url 'workflows:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+  </div>
+
+  <form method="post" class="card mt-8 space-y-6">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+
+    <div>
+      <label for="{{ form.name.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">Name</label>
+      {{ form.name }}
+      {{ form.name.errors }}
+    </div>
+
+    <div>
+      <label for="{{ form.description.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">Description</label>
+      {{ form.description }}
+      {{ form.description.errors }}
+    </div>
+
+    <fieldset class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">Step 1 · AI</legend>
+      <div class="mt-3">
+        <label for="{{ form.ai_prompt.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
+          {{ form.ai_prompt.label }}
+        </label>
+        {{ form.ai_prompt }}
+        {{ form.ai_prompt.errors }}
+        <p class="mt-1 text-xs text-slate-500">{{ form.ai_prompt.help_text }}</p>
+      </div>
+    </fieldset>
+
+    <fieldset class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">Step 2 · Action</legend>
+
+      <div class="mt-3">
+        <label for="{{ form.action_type.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
+          {{ form.action_type.label }}
+        </label>
+        {{ form.action_type }}
+        {{ form.action_type.errors }}
+      </div>
+
+      <div data-action-section="slack" class="mt-4 space-y-4">
+        <div>
+          <label for="{{ form.slack_webhook_url.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
+            {{ form.slack_webhook_url.label }}
+          </label>
+          {{ form.slack_webhook_url }}
+          {{ form.slack_webhook_url.errors }}
+        </div>
+        <div>
+          <label for="{{ form.slack_message_template.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
+            {{ form.slack_message_template.label }}
+          </label>
+          {{ form.slack_message_template }}
+          {{ form.slack_message_template.errors }}
+        </div>
+      </div>
+
+      <div data-action-section="http" class="mt-4 space-y-4">
+        <div>
+          <label for="{{ form.http_url.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
+            {{ form.http_url.label }}
+          </label>
+          {{ form.http_url }}
+          {{ form.http_url.errors }}
+        </div>
+        <div>
+          <label for="{{ form.http_method.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
+            {{ form.http_method.label }}
+          </label>
+          {{ form.http_method }}
+          {{ form.http_method.errors }}
+        </div>
+        <div>
+          <label for="{{ form.http_body_template.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
+            {{ form.http_body_template.label }}
+          </label>
+          {{ form.http_body_template }}
+          {{ form.http_body_template.errors }}
+        </div>
+      </div>
+    </fieldset>
+
+    <div class="flex items-center justify-end gap-3">
+      <a href="{% url 'workflows:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Cancel</a>
+      <button type="submit" class="btn-primary w-auto">Create workflow</button>
+    </div>
+  </form>
+</div>
+
+<script>
+  (function () {
+    const select = document.getElementById("{{ form.action_type.id_for_label }}");
+    if (!select) {
+      return;
+    }
+    const sections = document.querySelectorAll("[data-action-section]");
+    function update() {
+      sections.forEach(function (section) {
+        section.classList.toggle("hidden", section.dataset.actionSection !== select.value);
+      });
+    }
+    select.addEventListener("change", update);
+    update();
+  })();
+</script>
+{% endblock %}

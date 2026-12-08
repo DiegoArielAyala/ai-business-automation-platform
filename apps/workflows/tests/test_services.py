@@ -2,10 +2,11 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from apps.accounts.tests.factories import OrganizationFactory
-from apps.workflows.models import WorkflowVersion
+from apps.workflows.models import Workflow, WorkflowVersion
 from apps.workflows.services import (
     create_workflow,
     create_workflow_version,
+    create_workflow_with_version,
     get_workflow,
     get_workflow_version,
 )
@@ -56,6 +57,21 @@ def test_invalid_definition_does_not_create_a_version():
             definition={"schema_version": 1, "steps": []},
         )
 
+    assert WorkflowVersion.objects.count() == 0
+
+
+def test_create_workflow_with_version_rolls_back_when_the_version_is_invalid():
+    organization = OrganizationFactory()
+
+    with pytest.raises(ValidationError):
+        create_workflow_with_version(
+            organization=organization,
+            name="Broken workflow",
+            description="",
+            definition={"schema_version": 1, "steps": []},
+        )
+
+    assert Workflow.objects.count() == 0
     assert WorkflowVersion.objects.count() == 0
 
 
