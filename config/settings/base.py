@@ -25,6 +25,8 @@ LOCAL_APPS = [
     "apps.core",
     "apps.accounts",
     "apps.workflows",
+    "apps.executions",
+    "apps.ai",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + LOCAL_APPS
@@ -86,6 +88,9 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "accounts.User"
+
+# AI. "fake" keeps tests and local development deterministic and free.
+AI_PROVIDER = env("AI_PROVIDER", default="fake")
 LOGIN_REDIRECT_URL = "core:dashboard"
 LOGOUT_REDIRECT_URL = "accounts:login"
 LOGIN_URL = "accounts:login"

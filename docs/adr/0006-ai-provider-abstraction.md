@@ -15,7 +15,6 @@ Calling a provider SDK directly from views or step handlers would couple the dom
 Define a small `AIProvider` interface and keep provider-specific code behind it.
 
 - `FakeAIProvider` is the default for tests and local UI work.
-- `OllamaProvider` is optional for local, real-model experiments.
 - `GeminiProvider` is the first candidate for the public demo because of its free tier.
 - The provider is selected through environment configuration.
 - AI responses use structured output validated with Pydantic; invalid output is retried once with a repair prompt, then fails the step.
@@ -31,7 +30,7 @@ The Gemini integration is evaluated in phase 4 with a small spike, not assumed.
 - **Direct SDK calls in handlers.** Rejected: vendor coupling, duplicated logic, and hard-to-test code.
 - **LangChain or LangGraph.** Rejected for V1: indirection and fast-moving APIs for a single structured-output step.
 - **One paid provider from day one.** Rejected: unnecessary cost and no flexibility.
-- **Local models only.** Kept as an option, but hardware and latency make it unreliable for a public demo.
+- **Local models by default.** Rejected: extra machine setup and inconsistent performance for a portfolio demo. The default is a fake provider; real providers stay behind the same interface.
 
 ## Consequences
 

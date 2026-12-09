@@ -2,7 +2,7 @@
 
 A SaaS platform to automate business processes with integrations, workflows, and AI.
 
-> Status: Phase 2 in progress (workflow modeling and management). The first vertical will be lead triage. The application is not deployed and is not production-ready.
+> Status: Phase 3 in progress (execution foundation). The first vertical will be lead triage. The application is not deployed and is not production-ready.
 
 ## What it does (V1)
 
@@ -19,6 +19,8 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Session-based active organization resolved against a valid membership on every request.
 - Linear workflow creation (AI step followed by Slack or HTTP) with immutable, validated versions.
 - Workflow list and read-only detail views showing the stored definition.
+- Execution records pinned to the exact workflow version, with one row per step.
+- Provider-agnostic AI layer with a deterministic `FakeAIProvider`; Gemini is planned behind the same interface.
 - Health endpoint at `/health/`.
 - Minimal responsive UI with Tailwind CSS.
 - Test suite and GitHub Actions CI.
@@ -84,12 +86,24 @@ Workflows are stored as immutable, validated versions (ADR 0004):
 - When the definition schema changes, a pure, tested migrator upcasts old versions in memory. Published versions are never rewritten.
 - Old runs remain reproducible even after the runtime schema evolves.
 
+## AI provider
+
+The execution code depends on a small provider interface, not on a vendor SDK.
+
+- `FakeAIProvider` is the default for tests and local development. It is deterministic, free, and requires no key.
+- `GeminiProvider` is the next candidate for the public demo (free tier), added behind the same interface.
+- The provider is selected with `AI_PROVIDER` (`fake` by default).
+- No local model runtime is required.
+
 ## Project layout
 
 ```
 apps/
   accounts/      User, Organization, Membership, auth
+  ai/            Provider interface and FakeAIProvider
   core/          Base models, tenancy helpers, middleware, health
+  executions/    WorkflowRun and StepRun records
+  workflows/     Workflow identity, immutable versions, editor
 config/          Django settings and entry points
 docs/adr/        Architecture Decision Records
 templates/       Server-rendered templates
@@ -103,7 +117,7 @@ See [docs/adr](docs/adr/). Start with ADR 0003 for tenancy and ADR 0004 for work
 
 ## Cost
 
-Development is designed to cost EUR 0: local PostgreSQL, a local worker in later phases, a fake AI provider for tests, and no paid services. A public demo will be evaluated later with free tiers or a small monthly budget.
+Development is designed to cost EUR 0: local PostgreSQL, a local worker in later phases, a deterministic fake AI provider for tests, and no paid services. A public demo will be evaluated later with the Gemini free tier or a small monthly budget.
 
 ## License
 
