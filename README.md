@@ -20,7 +20,7 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Linear workflow creation (AI step followed by Slack or HTTP) with immutable, validated versions.
 - Workflow list and read-only detail views showing the stored definition.
 - Execution records pinned to the exact workflow version, with one row per step.
-- PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, AI execution, Slack/HTTP delivery, and exponential-backoff retries.
+- PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, leases with crash recovery, fencing tokens, AI execution, Slack/HTTP delivery, and exponential-backoff retries.
 - Provider-agnostic AI layer with a deterministic `FakeAIProvider`; Gemini is planned behind the same interface.
 - Health endpoint at `/health/`.
 - Minimal responsive UI with Tailwind CSS.
@@ -101,6 +101,14 @@ A small worker process runs in the same codebase; there is no Redis or Celery in
 - A failed step is retried up to 3 attempts with exponential backoff (`2s`, `4s`). After the last attempt it becomes `FAILED` and the run fails.
 - Run and step state (`attempts`, `next_attempt_at`, timestamps, output, error) is persisted for debugging and audit.
 
+### Leases, crash recovery, and concurrency
+
+- Claiming a step sets `lease_id`, `leased_until`, and `worker_id`. The lease is a crash detector; `lease_id` is a fencing token.
+- Before claiming new work, the worker recovers `RUNNING` steps whose lease expired. It requeues them with backoff, or marks them `FAILED` if the last attempt was already used.
+- Completion and failure updates are conditional on `status=RUNNING` and the current `lease_id`. A stalled worker that wakes up after its lease was reclaimed cannot overwrite the new worker's result.
+- `WORKER_LEASE_SECONDS` defaults to 300 and must be longer than the slowest step. Set `WORKER_ID` to name a worker; otherwise it uses hostname, PID, and a random suffix. Start several `make worker` processes to scale horizontally; they coordinate through the database.
+- Idempotency is at-least-once: the HTTP idempotency key stays stable across retries, but receivers must deduplicate. Slack incoming webhooks do not offer a deduplication key.
+
 ### Delivery contract
 
 - Templates use `$name` placeholders, not Python `{}` formatting, so JSON bodies stay readable. Available values are the run input and the latest AI output flattened, plus `$run_id`, `$input`, and `$output`. Use `$$` for a literal dollar sign.
@@ -109,7 +117,7 @@ A small worker process runs in the same codebase; there is no Redis or Celery in
 - HTTP requests include `Idempotency-Key: step-run-<id>` if the workflow did not set one. Receivers should deduplicate on it.
 - Outbound requests time out after 10 seconds. The response status and a truncated body are stored on the step.
 
-Known limitations: there is no heartbeat or visibility timeout yet, so a worker killed mid-step can leave that step in `RUNNING`. Delivery is at-least-once: a crash after the external call but before the step is marked `SUCCEEDED` can resend it. HTTP URLs and Slack webhooks are user-controlled and can reach internal addresses; production needs egress filtering or an allowlist.
+Known limitations: there is no heartbeat thread yet, so a step that legitimately runs longer than `WORKER_LEASE_SECONDS` can be reclaimed and executed twice. Keep the lease above the slowest step. Delivery is at-least-once: a crash after the external call but before the step is marked `SUCCEEDED` can resend it. HTTP URLs and Slack webhooks are user-controlled and can reach internal addresses; production needs egress filtering or an allowlist.
 
 ## AI provider
 
@@ -127,7 +135,7 @@ apps/
   accounts/      User, Organization, Membership, auth
   ai/            Provider interface and FakeAIProvider
   core/          Base models, tenancy helpers, middleware, health
-  executions/    WorkflowRun/StepRun records, worker, delivery, retries
+  executions/    WorkflowRun/StepRun records, leases, worker, delivery, retries
   workflows/     Workflow identity, immutable versions, editor
 config/          Django settings and entry points
 docs/adr/        Architecture Decision Records

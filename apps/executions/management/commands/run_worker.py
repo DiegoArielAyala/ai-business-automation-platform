@@ -1,8 +1,9 @@
 import time
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 
-from apps.executions.services import process_one_step
+from apps.executions.services import get_worker_id, process_one_step
 
 
 class Command(BaseCommand):
@@ -30,7 +31,10 @@ class Command(BaseCommand):
                 self.stdout.write(f"Processed step {step.pk} ({step.status}).")
             return
 
-        self.stdout.write("Worker started. Press Ctrl+C to stop.")
+        self.stdout.write(
+            f"Worker {get_worker_id()} started "
+            f"(lease {settings.WORKER_LEASE_SECONDS}s). Press Ctrl+C to stop."
+        )
         try:
             while True:
                 step = process_one_step()

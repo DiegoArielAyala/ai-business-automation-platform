@@ -76,6 +76,9 @@ class StepRun(TenantModel):
     error = models.TextField(blank=True)
     attempts = models.PositiveIntegerField(default=0)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
+    lease_id = models.UUIDField(null=True, blank=True)
+    leased_until = models.DateTimeField(null=True, blank=True)
+    worker_id = models.CharField(max_length=100, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
 
@@ -86,6 +89,10 @@ class StepRun(TenantModel):
                 fields=["run", "step_index"],
                 name="unique_step_index_per_run",
             ),
+        ]
+        indexes = [
+            models.Index(fields=["status", "next_attempt_at"], name="steprun_status_next_idx"),
+            models.Index(fields=["status", "leased_until"], name="steprun_status_lease_idx"),
         ]
 
     def __str__(self):

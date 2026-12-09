@@ -91,6 +91,11 @@ AUTH_USER_MODEL = "accounts.User"
 
 # AI. "fake" keeps tests and local development deterministic and free.
 AI_PROVIDER = env("AI_PROVIDER", default="fake")
+
+# Worker. A lease must outlive the slowest step; otherwise a live worker can be
+# mistaken for a dead one and the step can be executed twice.
+WORKER_LEASE_SECONDS = env.int("WORKER_LEASE_SECONDS", default=300)
+WORKER_ID = env("WORKER_ID", default="")
 LOGIN_REDIRECT_URL = "core:dashboard"
 LOGOUT_REDIRECT_URL = "accounts:login"
 LOGIN_URL = "accounts:login"
