@@ -10,6 +10,7 @@ from apps.ai.providers import AIRequest, get_ai_provider
 from apps.workflows.models import Workflow
 from apps.workflows.schema import StepType
 
+from .delivery import deliver_step, get_http_client
 from .models import StepRun, WorkflowRun
 
 logger = logging.getLogger(__name__)
@@ -148,14 +149,6 @@ def _execute_ai_step(step, provider):
     step.output = response.model_dump(mode="json")
 
 
-def _skip_step(step):
-    """Temporary handler for integrations delivered in the next stage."""
-    step.output = {
-        "skipped": True,
-        "reason": "Delivery handlers are implemented in the next stage.",
-    }
-
-
 def _retry_or_fail(step, exc, now):
     step.error = str(exc)
     step.finished_at = None
@@ -214,17 +207,16 @@ def _finalize_run(run, now):
     run.save(update_fields=["status", "output", "error", "finished_at", "updated_at"])
 
 
-def execute_step(step, *, provider=None, now=None):
+def execute_step(step, *, provider=None, client=None, now=None):
     """Execute an already-claimed step and update the run state."""
     now = now or timezone.now()
 
     try:
         if step.step_type == StepType.AI:
             _execute_ai_step(step, provider or get_ai_provider())
-            step.status = StepRun.Status.SUCCEEDED
         else:
-            _skip_step(step)
-            step.status = StepRun.Status.SKIPPED
+            deliver_step(step, client or get_http_client())
+        step.status = StepRun.Status.SUCCEEDED
     except Exception as exc:  # noqa: BLE001 - worker boundary records any failure
         logger.warning("Step %s failed: %s", step.pk, exc)
         return _retry_or_fail(step, exc, now)
@@ -247,9 +239,9 @@ def execute_step(step, *, provider=None, now=None):
     return step
 
 
-def process_one_step(*, provider=None, now=None):
+def process_one_step(*, provider=None, client=None, now=None):
     """Claim and execute one step. Returns ``None`` when there is no work."""
     step = claim_step(now=now)
     if step is None:
         return None
-    return execute_step(step, provider=provider, now=now)
+    return execute_step(step, provider=provider, client=client, now=now)

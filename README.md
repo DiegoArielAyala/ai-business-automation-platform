@@ -20,7 +20,7 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Linear workflow creation (AI step followed by Slack or HTTP) with immutable, validated versions.
 - Workflow list and read-only detail views showing the stored definition.
 - Execution records pinned to the exact workflow version, with one row per step.
-- PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, AI execution, and exponential-backoff retries.
+- PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, AI execution, Slack/HTTP delivery, and exponential-backoff retries.
 - Provider-agnostic AI layer with a deterministic `FakeAIProvider`; Gemini is planned behind the same interface.
 - Health endpoint at `/health/`.
 - Minimal responsive UI with Tailwind CSS.
@@ -97,11 +97,19 @@ A small worker process runs in the same codebase; there is no Redis or Celery in
 
 - The queue is the `step_runs` table. Workers claim one eligible step at a time with `SELECT ... FOR UPDATE SKIP LOCKED`, so several workers can poll without blocking each other.
 - Steps run in order: a step is claimable only after every earlier step in its run is `SUCCEEDED` or `SKIPPED`.
-- AI steps call the configured provider. HTTP and Slack delivery handlers are implemented in the next stage; until then those steps are marked `SKIPPED` and the run ends as `PARTIAL`.
+- AI steps call the configured provider. Slack steps post a JSON `{"text": ...}` message to an incoming webhook. HTTP steps send a request to the configured URL.
 - A failed step is retried up to 3 attempts with exponential backoff (`2s`, `4s`). After the last attempt it becomes `FAILED` and the run fails.
 - Run and step state (`attempts`, `next_attempt_at`, timestamps, output, error) is persisted for debugging and audit.
 
-Known limitation: there is no heartbeat or visibility timeout yet, so a worker killed mid-step can leave that step in `RUNNING` until recovery is implemented.
+### Delivery contract
+
+- Templates use `$name` placeholders, not Python `{}` formatting, so JSON bodies stay readable. Available values are the run input and the latest AI output flattened, plus `$run_id`, `$input`, and `$output`. Use `$$` for a literal dollar sign.
+- Slack: `message_template` is rendered and sent as `{"text": "<message>"}`.
+- HTTP: if `body_template` is set it is rendered and sent as the request body with a text content type. If it is empty, the body is the JSON envelope `{"run_id": ..., "input": ..., "output": ...}`. `headers` from the workflow definition override defaults.
+- HTTP requests include `Idempotency-Key: step-run-<id>` if the workflow did not set one. Receivers should deduplicate on it.
+- Outbound requests time out after 10 seconds. The response status and a truncated body are stored on the step.
+
+Known limitations: there is no heartbeat or visibility timeout yet, so a worker killed mid-step can leave that step in `RUNNING`. Delivery is at-least-once: a crash after the external call but before the step is marked `SUCCEEDED` can resend it. HTTP URLs and Slack webhooks are user-controlled and can reach internal addresses; production needs egress filtering or an allowlist.
 
 ## AI provider
 
@@ -119,7 +127,7 @@ apps/
   accounts/      User, Organization, Membership, auth
   ai/            Provider interface and FakeAIProvider
   core/          Base models, tenancy helpers, middleware, health
-  executions/    WorkflowRun/StepRun records, worker, retry logic
+  executions/    WorkflowRun/StepRun records, worker, delivery, retries
   workflows/     Workflow identity, immutable versions, editor
 config/          Django settings and entry points
 docs/adr/        Architecture Decision Records

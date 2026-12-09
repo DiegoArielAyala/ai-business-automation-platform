@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 
 import pytest
@@ -6,6 +7,7 @@ from django.utils import timezone
 
 from apps.accounts.tests.factories import OrganizationFactory
 from apps.ai.providers import AIProviderError, FakeAIProvider
+from apps.executions.delivery import FakeHttpClient, OutboundResponse
 from apps.executions.models import StepRun, WorkflowRun
 from apps.executions.services import claim_step, execute_step, process_one_step, start_run
 from apps.workflows.services import create_workflow_version
@@ -36,7 +38,26 @@ AI_AND_SLACK_DEFINITION = {
             "type": "slack",
             "name": "Notify sales",
             "webhook_url": "https://hooks.slack.com/services/T000/B000/XXXX",
-            "message_template": "New lead",
+            "message_template": "New $category lead for $email",
+        },
+    ],
+}
+
+AI_AND_HTTP_DEFINITION = {
+    "schema_version": 1,
+    "steps": [
+        {
+            "type": "ai",
+            "name": "Classify lead",
+            "prompt": "Classify the lead as hot, warm or cold.",
+        },
+        {
+            "type": "http",
+            "name": "Send to CRM",
+            "url": "https://example.test/leads",
+            "method": "POST",
+            "headers": {"X-API-Key": "secret"},
+            "body_template": '{"email": "$email", "category": "$category"}',
         },
     ],
 }
@@ -108,18 +129,97 @@ def test_execute_ai_step_records_output_and_completes_the_run():
     assert run.finished_at is not None
 
 
-def test_delivery_steps_are_skipped_until_the_next_stage():
+def test_slack_step_posts_a_rendered_message():
     run = make_run(definition=AI_AND_SLACK_DEFINITION)
+    provider = FakeAIProvider(output={"category": "hot"})
+    execute_step(claim_step(), provider=provider)
+    client = FakeHttpClient()
 
-    execute_step(claim_step())
     slack_step = claim_step()
-    execute_step(slack_step)
+    execute_step(slack_step, client=client)
 
+    request = client.requests[0]
     slack_step.refresh_from_db()
     run.refresh_from_db()
-    assert slack_step.status == StepRun.Status.SKIPPED
-    assert slack_step.output["skipped"] is True
-    assert run.status == WorkflowRun.Status.PARTIAL
+    assert request.method == "POST"
+    assert request.url == "https://hooks.slack.com/services/T000/B000/XXXX"
+    assert request.headers["Content-Type"] == "application/json"
+    assert json.loads(request.body) == {"text": "New hot lead for lead@example.com"}
+    assert slack_step.status == StepRun.Status.SUCCEEDED
+    assert slack_step.output["status_code"] == 200
+    assert run.status == WorkflowRun.Status.SUCCEEDED
+
+
+def test_http_step_sends_a_rendered_body_and_headers():
+    run = make_run(definition=AI_AND_HTTP_DEFINITION)
+    provider = FakeAIProvider(output={"category": "hot"})
+    execute_step(claim_step(), provider=provider)
+    client = FakeHttpClient()
+
+    http_step = claim_step()
+    execute_step(http_step, client=client)
+
+    request = client.requests[0]
+    http_step.refresh_from_db()
+    run.refresh_from_db()
+    assert request.method == "POST"
+    assert request.url == "https://example.test/leads"
+    assert request.headers["X-API-Key"] == "secret"
+    assert request.headers["Idempotency-Key"] == f"step-run-{http_step.pk}"
+    assert json.loads(request.body) == {
+        "email": "lead@example.com",
+        "category": "hot",
+    }
+    assert http_step.status == StepRun.Status.SUCCEEDED
+    assert http_step.output["status_code"] == 200
+    assert run.status == WorkflowRun.Status.SUCCEEDED
+
+
+def test_http_step_defaults_to_a_json_envelope():
+    definition = {
+        "schema_version": 1,
+        "steps": [
+            AI_ONLY_DEFINITION["steps"][0],
+            {
+                "type": "http",
+                "name": "Send to CRM",
+                "url": "https://example.test/leads",
+                "method": "POST",
+            },
+        ],
+    }
+    run = make_run(definition=definition)
+    execute_step(claim_step(), provider=FakeAIProvider(output={"category": "hot"}))
+    client = FakeHttpClient()
+
+    execute_step(claim_step(), client=client)
+
+    request = client.requests[0]
+    assert request.headers["Content-Type"] == "application/json"
+    assert json.loads(request.body) == {
+        "run_id": run.pk,
+        "input": {"email": "lead@example.com"},
+        "output": {"category": "hot"},
+    }
+
+
+def test_http_delivery_failure_is_retried():
+    run = make_run(definition=AI_AND_HTTP_DEFINITION)
+    provider = FakeAIProvider(output={"category": "hot"})
+    execute_step(claim_step(), provider=provider)
+    client = FakeHttpClient(OutboundResponse(status_code=500, body="delivery failed"))
+    start = timezone.now()
+
+    http_step = claim_step(now=start)
+    execute_step(http_step, client=client, now=start)
+
+    http_step.refresh_from_db()
+    run.refresh_from_db()
+    assert http_step.status == StepRun.Status.PENDING
+    assert http_step.attempts == 1
+    assert http_step.next_attempt_at == start + timedelta(seconds=2)
+    assert "HTTP 500" in http_step.error
+    assert run.status == WorkflowRun.Status.RUNNING
 
 
 def test_failed_step_is_retried_with_backoff():

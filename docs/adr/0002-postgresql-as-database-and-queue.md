@@ -23,7 +23,7 @@ Use PostgreSQL as the source of truth and as the initial job queue.
 
 The worker is the same codebase, started with a management command. It is not a paid service.
 
-V1 implementation status: claiming with `SKIP LOCKED`, ordered steps, attempt counting, exponential backoff, and terminal failure are implemented. Timeouts, jitter, heartbeat/visibility-timeout recovery, and idempotency keys are still planned; until then a worker crash can leave a step in `RUNNING`.
+V1 implementation status: claiming with `SKIP LOCKED`, ordered steps, AI execution, Slack/HTTP delivery, request timeouts, attempt counting, exponential backoff, and terminal failure are implemented. HTTP requests carry an idempotency key for receivers that deduplicate. Jitter, heartbeat/visibility-timeout recovery, and worker-side deduplication are still planned; until then a worker crash can leave a step in `RUNNING`, and delivery is at-least-once.
 
 ## Alternatives considered
 
