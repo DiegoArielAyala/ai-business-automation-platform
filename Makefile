@@ -6,7 +6,7 @@ TAILWIND_VERSION ?= v4.3.5
 TAILWIND_PLATFORM ?= linux-x64
 TAILWIND ?= ./bin/tailwindcss
 
-.PHONY: help setup db up down migrate makemigrations run test test-cov lint format tailwind css shell
+.PHONY: help setup db up down migrate makemigrations run worker test test-cov lint format tailwind css shell
 
 help:
 	@echo "setup          Create the virtualenv and install dependencies"
@@ -15,6 +15,7 @@ help:
 	@echo "migrate        Apply database migrations"
 	@echo "makemigrations Create new migrations"
 	@echo "run            Run the Django development server"
+	@echo "worker         Run the background step worker"
 	@echo "test           Run the test suite"
 	@echo "test-cov       Run tests with coverage"
 	@echo "lint / format  Check or auto-fix code style"
@@ -42,6 +43,9 @@ makemigrations:
 
 run:
 	$(BIN)/python manage.py runserver
+
+worker:
+	$(BIN)/python manage.py run_worker
 
 test:
 	$(BIN)/pytest

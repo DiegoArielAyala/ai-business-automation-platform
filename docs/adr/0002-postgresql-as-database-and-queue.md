@@ -23,6 +23,8 @@ Use PostgreSQL as the source of truth and as the initial job queue.
 
 The worker is the same codebase, started with a management command. It is not a paid service.
 
+V1 implementation status: claiming with `SKIP LOCKED`, ordered steps, attempt counting, exponential backoff, and terminal failure are implemented. Timeouts, jitter, heartbeat/visibility-timeout recovery, and idempotency keys are still planned; until then a worker crash can leave a step in `RUNNING`.
+
 ## Alternatives considered
 
 - **Celery + Redis.** Rejected for V1: extra broker and operational surface for a workload that PostgreSQL can handle. Revisit if schedules, priorities, rate limiting, or high throughput demand it.

@@ -2,7 +2,7 @@
 
 A SaaS platform to automate business processes with integrations, workflows, and AI.
 
-> Status: Phase 3 in progress (execution foundation). The first vertical will be lead triage. The application is not deployed and is not production-ready.
+> Status: Phase 3 in progress (execution worker). The first vertical will be lead triage. The application is not deployed and is not production-ready.
 
 ## What it does (V1)
 
@@ -20,6 +20,7 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Linear workflow creation (AI step followed by Slack or HTTP) with immutable, validated versions.
 - Workflow list and read-only detail views showing the stored definition.
 - Execution records pinned to the exact workflow version, with one row per step.
+- PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, AI execution, and exponential-backoff retries.
 - Provider-agnostic AI layer with a deterministic `FakeAIProvider`; Gemini is planned behind the same interface.
 - Health endpoint at `/health/`.
 - Minimal responsive UI with Tailwind CSS.
@@ -47,6 +48,7 @@ make setup      # create .venv, install dependencies, copy .env
 make db         # start PostgreSQL on localhost:5433
 make migrate    # apply migrations
 make run        # http://127.0.0.1:8000
+make worker     # in a second terminal: execute pending workflow steps
 ```
 
 Open `http://127.0.0.1:8000/accounts/signup/` to create the first user and organization.
@@ -58,8 +60,11 @@ make test       # run the test suite
 make lint       # ruff check + format check
 make format     # auto-fix style
 make css        # download Tailwind CLI if needed and rebuild static/css/app.css
+make worker     # run the background step worker
 make shell      # Django shell
 ```
+
+Run a single worker tick with `.venv/bin/python manage.py run_worker --once`; this is useful for debugging and is what the command test exercises.
 
 The Tailwind binary lives in `bin/` and is not committed. The generated `static/css/app.css` is committed so the UI works after a clone; run `make css` after changing templates or styles.
 
@@ -86,6 +91,18 @@ Workflows are stored as immutable, validated versions (ADR 0004):
 - When the definition schema changes, a pure, tested migrator upcasts old versions in memory. Published versions are never rewritten.
 - Old runs remain reproducible even after the runtime schema evolves.
 
+## Step execution and retries
+
+A small worker process runs in the same codebase; there is no Redis or Celery in V1.
+
+- The queue is the `step_runs` table. Workers claim one eligible step at a time with `SELECT ... FOR UPDATE SKIP LOCKED`, so several workers can poll without blocking each other.
+- Steps run in order: a step is claimable only after every earlier step in its run is `SUCCEEDED` or `SKIPPED`.
+- AI steps call the configured provider. HTTP and Slack delivery handlers are implemented in the next stage; until then those steps are marked `SKIPPED` and the run ends as `PARTIAL`.
+- A failed step is retried up to 3 attempts with exponential backoff (`2s`, `4s`). After the last attempt it becomes `FAILED` and the run fails.
+- Run and step state (`attempts`, `next_attempt_at`, timestamps, output, error) is persisted for debugging and audit.
+
+Known limitation: there is no heartbeat or visibility timeout yet, so a worker killed mid-step can leave that step in `RUNNING` until recovery is implemented.
+
 ## AI provider
 
 The execution code depends on a small provider interface, not on a vendor SDK.
@@ -102,7 +119,7 @@ apps/
   accounts/      User, Organization, Membership, auth
   ai/            Provider interface and FakeAIProvider
   core/          Base models, tenancy helpers, middleware, health
-  executions/    WorkflowRun and StepRun records
+  executions/    WorkflowRun/StepRun records, worker, retry logic
   workflows/     Workflow identity, immutable versions, editor
 config/          Django settings and entry points
 docs/adr/        Architecture Decision Records

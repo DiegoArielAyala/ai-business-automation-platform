@@ -16,6 +16,7 @@ class StepRunInline(admin.TabularInline):
         "output",
         "error",
         "attempts",
+        "next_attempt_at",
         "started_at",
         "finished_at",
         "created_at",
