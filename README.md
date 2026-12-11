@@ -117,6 +117,14 @@ A small worker process runs in the same codebase; there is no Redis or Celery in
 - HTTP requests include `Idempotency-Key: step-run-<id>` if the workflow did not set one. Receivers should deduplicate on it.
 - Outbound requests time out after 10 seconds. The response status and a truncated body are stored on the step.
 
+### Storage limits and log hygiene
+
+- Webhook payloads and manual run input are capped at 10 KB (`MAX_MANUAL_INPUT_BYTES`).
+- Stored HTTP response bodies are truncated to 2000 chars (`MAX_RESPONSE_BODY`).
+- Stored/logged step errors are truncated to 2000 chars (`MAX_STEP_ERROR_CHARS`); AI usage errors to 500.
+- Serialized AI output is rejected above `AI_MAX_OUTPUT_CHARS` (default 16000) instead of being stored.
+- Error messages and worker logs only keep the URL origin (`redact_url`): path, query, and fragments — where Slack tokens and API keys live — are replaced with `<redacted>`.
+
 Known limitations: there is no heartbeat thread yet, so a step that legitimately runs longer than `WORKER_LEASE_SECONDS` can be reclaimed and executed twice. Keep the lease above the slowest step. Delivery is at-least-once: a crash after the external call but before the step is marked `SUCCEEDED` can resend it.
 
 ### Outbound URL policy (SSRF)

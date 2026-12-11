@@ -12,7 +12,7 @@ from typing import Protocol
 from urllib import error
 from urllib import request as urllib_request
 
-from apps.core.url_validation import UnsafeURLError, validate_outbound_url
+from apps.core.url_validation import UnsafeURLError, redact_url, validate_outbound_url
 from apps.workflows.schema import StepType
 
 DELIVERY_TIMEOUT_SECONDS = 10
@@ -77,16 +77,18 @@ class UrllibHttpClient:
         except error.HTTPError as exc:
             if 300 <= exc.code < 400:
                 raise DeliveryError(
-                    f"Request to {request.url} was redirected, which is not allowed."
+                    f"Request to {redact_url(request.url)} was redirected, which is not allowed."
                 ) from exc
             return OutboundResponse(
                 status_code=exc.code,
                 body=exc.read(MAX_RESPONSE_BODY).decode("utf-8", "replace"),
             )
         except error.URLError as exc:
-            raise DeliveryError(f"Request to {request.url} failed: {exc.reason}") from exc
+            raise DeliveryError(
+                f"Request to {redact_url(request.url)} failed: {exc.reason}"
+            ) from exc
         except TimeoutError as exc:
-            raise DeliveryError(f"Request to {request.url} timed out.") from exc
+            raise DeliveryError(f"Request to {redact_url(request.url)} timed out.") from exc
 
 
 class FakeHttpClient:
@@ -143,7 +145,9 @@ def _default_headers() -> dict[str, str]:
 
 def _check_response(response: OutboundResponse, url: str) -> None:
     if not 200 <= response.status_code < 300:
-        raise DeliveryError(f"HTTP {response.status_code} from {url}: {response.body[:500]}")
+        raise DeliveryError(
+            f"HTTP {response.status_code} from {redact_url(url)}: {response.body[:500]}"
+        )
 
 
 def _record_response(step, response: OutboundResponse) -> None:

@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
 MAX_MANUAL_INPUT_BYTES = 10 * 1024
+# Stored/logged step errors are bounded: exception messages can be arbitrarily
+# large (provider responses, HTML error pages) and must not bloat the DB or logs.
+MAX_STEP_ERROR_CHARS = 2000
 MANUAL_RUNS_PER_MINUTE = 10
 WEBHOOK_RUNS_PER_MINUTE = 10
 # Fixed 32-bit key for the system-wide rate-limit advisory lock (Postgres only,
@@ -437,6 +440,21 @@ def _execute_ai_step(step, provider, now=None):
     total_tokens = int(response.input_tokens or 0) + int(response.output_tokens or 0)
     if total_tokens <= 0:
         total_tokens = estimate
+
+    serialized = json.dumps(response.model_dump(mode="json"), ensure_ascii=False)
+    if len(serialized) > int(settings.AI_MAX_OUTPUT_CHARS):
+        AIUsageRecord.objects.create(
+            organization=step.organization,
+            run=step.run,
+            step_run=step,
+            provider=response.provider,
+            model=response.model,
+            status=AIUsageRecord.Status.FAILED,
+            total_tokens=total_tokens,
+            error="AI output exceeds configured size limit.",
+        )
+        raise AIProviderError("AI output exceeds configured size limit.")
+
     AIUsageRecord.objects.create(
         organization=step.organization,
         run=step.run,
@@ -477,12 +495,17 @@ def _complete_step(step, now):
     return True
 
 
+def _bounded_error(exc) -> str:
+    """Exception text safe to store and log: truncated to a fixed size."""
+    return str(exc)[:MAX_STEP_ERROR_CHARS]
+
+
 def _retry_or_fail(step, exc, now):
     """Requeue or fail a step, but only if this worker still owns the lease."""
     terminal = step.attempts >= MAX_ATTEMPTS
     fields = {
         "status": StepRun.Status.FAILED if terminal else StepRun.Status.PENDING,
-        "error": str(exc),
+        "error": _bounded_error(exc),
         "finished_at": now if terminal else None,
         "next_attempt_at": None if terminal else now + timedelta(seconds=2**step.attempts),
         "lease_id": None,
@@ -599,7 +622,7 @@ def execute_step(step, *, provider=None, client=None, now=None):
         else:
             deliver_step(step, client or get_http_client())
     except Exception as exc:  # noqa: BLE001 - worker boundary records any failure
-        logger.warning("Step %s failed: %s", step.pk, exc)
+        logger.warning("Step %s failed: %s", step.pk, _bounded_error(exc))
         _retry_or_fail(step, exc, now)
         return step
 

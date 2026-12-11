@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fase 3 en progreso**. Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fase 3 completada; Fase 4 pendiente**. Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -122,7 +122,7 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 
 **Evidencia:** commits `fe87413`, `30f2f83`.
 
-### Fase 3 — Motor de ejecución 🚧
+### Fase 3 — Motor de ejecución ✅
 
 **Objetivo:** ejecutar workflows de forma confiable y auditable.
 
@@ -149,10 +149,10 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - [x] La UI de ejecuciones muestra runs/steps solo de la organización activa y permite depurar estado/error/output.
 - [x] No se puede disparar ni ver ejecuciones de otra organización (tests cross-org).
 - [x] Las URLs de entrega se validan según política de entorno (local documentado; demo/prod con protección SSRF/allowlist).
-- [ ] Existen límites de tamaño para payload/input/output almacenado y logs sin secretos.
+- [x] Existen límites de tamaño para payload/input/output almacenado y logs sin secretos.
 - [x] Pruebas automatizadas cubren éxito, fallo, retry, recuperación, concurrencia y seguridad básica.
 
-**Evidencia:** commits `d67a86e`, `4209abd`, `737f48f`, `1e28db0`.
+**Evidencia:** commits `d67a86e`, `4209abd`, `737f48f`, `1e28db0`, `e6bd5d5` + cierre de límites de almacenamiento/higiene de logs (post-`e6bd5d5`).
 
 ### Fase 4 — IA + conectores + trigger real ⏳
 
@@ -236,15 +236,14 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 - HTTP tiene `Idempotency-Key`, pero el receptor debe deduplicar.
 - No hay heartbeat; el lease debe ser mayor al paso más lento.
 - URLs de HTTP/Slack son controladas por usuario; se validan con la política SSRF/allowlist (ADR 0008). Residual: DNS rebinding entre validación y conexión.
-- No hay UI de ejecuciones ni trigger webhook/manual implementado aún.
-- No hay controles de cuota/uso de IA implementados todavía; son requisito previo a proveedor real.
+- Los límites de payload/output y la higiene de logs cubren almacenamiento y errores; la retención (borrado de runs antiguos) sigue pendiente para fase 5.
 
 ## Próximo paso propuesto
 
-Cerrar la Fase 3 con el flujo mínimo visible y seguro:
+Fase 3 cerrada. Siguiente: **Fase 4 — IA + conectores + trigger real**:
 
-1. Endpoint webhook + acción “Run now” (auth/token, validación de payload, rate limit, tamaño máximo, aislamiento por organización).
-2. Listado/detalle de ejecuciones y pasos (solo organización activa).
-3. Pruebas de seguridad (cross-org), estados, retries, recuperación y manejo de errores.
-4. Definir e implementar base de `AIUsageRecord` + límites mínimos (aunque el proveedor real siga apagado).
-5. Definir política de validación de URLs salientes (SSRF/allowlist) antes de demo/prod.
+1. Spike/evaluación de Gemini detrás de `AIProvider` (sin acoplar dominio al SDK).
+2. Configuración segura de credenciales/secrets por entorno; proveedor real apagado por defecto.
+3. Flujo E2E: webhook/manual → run → AI → Slack/HTTP → historial visible.
+4. Pruebas de integración con adaptadores falsos y pruebas de límites/cuotas.
+5. Smoke test manual documentado con datos sintéticos y límites bajos.

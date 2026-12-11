@@ -97,6 +97,8 @@ AI_ORG_DAILY_RUN_LIMIT = env.int("AI_ORG_DAILY_RUN_LIMIT", default=100)
 AI_ORG_DAILY_TOKEN_LIMIT = env.int("AI_ORG_DAILY_TOKEN_LIMIT", default=50000)
 AI_GLOBAL_DAILY_TOKEN_LIMIT = env.int("AI_GLOBAL_DAILY_TOKEN_LIMIT", default=200000)
 AI_ORG_CONCURRENCY_LIMIT = env.int("AI_ORG_CONCURRENCY_LIMIT", default=2)
+# Hard cap on the serialized AI response stored per step (bytes of JSON text).
+AI_MAX_OUTPUT_CHARS = env.int("AI_MAX_OUTPUT_CHARS", default=16000)
 
 # Run creation rate limits (best-effort, enforced atomically per workflow lock).
 MANUAL_RUNS_PER_MINUTE = env.int("MANUAL_RUNS_PER_MINUTE", default=10)

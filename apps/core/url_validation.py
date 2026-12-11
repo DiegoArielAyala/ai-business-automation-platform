@@ -125,6 +125,30 @@ def validate_outbound_url(value: str, *, resolve_dns: bool = True) -> str:
     return raw
 
 
+def redact_url(value: str) -> str:
+    """Reduce a URL to ``scheme://host[:port]`` for logs and stored errors.
+
+    Outbound URLs can carry credentials: Slack incoming webhooks keep the token
+    in the path, and API keys often travel in the query string. Only the origin
+    is kept so errors stay useful for debugging without leaking secrets.
+    """
+    raw = (value or "").strip()
+    try:
+        parts = urlsplit(raw)
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError:
+        return "<redacted-url>"
+    if not parts.scheme or not hostname:
+        return "<redacted-url>"
+    origin = f"{parts.scheme}://{hostname}"
+    if port is not None:
+        origin += f":{port}"
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        origin += "/<redacted>"
+    return origin
+
+
 def _resolve_hostname(hostname: str) -> list[ipaddress._BaseAddress]:
     try:
         results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)

@@ -3,7 +3,7 @@
 import pytest
 from django.test import override_settings
 
-from apps.core.url_validation import UnsafeURLError, validate_outbound_url
+from apps.core.url_validation import UnsafeURLError, redact_url, validate_outbound_url
 
 
 def test_allows_public_https_url():
@@ -117,3 +117,26 @@ def test_production_settings_fail_closed_on_the_allowlist():
     from config.settings import production
 
     assert production.OUTBOUND_REQUIRE_ALLOWLIST is True
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        # Slack webhooks carry the credential in the path: only the host survives.
+        (
+            "https://hooks.slack.com/services/T000/B000/SECRET",
+            "https://hooks.slack.com/<redacted>",
+        ),
+        # Userinfo and query tokens are dropped too.
+        (
+            "https://user:pass@example.com:8443/leads?token=xyz#frag",
+            "https://example.com:8443/<redacted>",
+        ),
+        ("https://example.com", "https://example.com"),
+        ("https://example.com/", "https://example.com"),
+        ("not a url", "<redacted-url>"),
+        ("", "<redacted-url>"),
+    ],
+)
+def test_redact_url_keeps_only_scheme_and_host(url, expected):
+    assert redact_url(url) == expected
