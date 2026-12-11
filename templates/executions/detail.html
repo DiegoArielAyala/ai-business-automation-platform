@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Run {{ run.id }} | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="flex items-start justify-between gap-4">
+  <div>
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Execution</p>
+    <h1 class="mt-1 text-3xl font-semibold tracking-tight">Run {{ run.id }}</h1>
+    <p class="mt-2 text-sm text-slate-500">{{ run.workflow.name }} · v{{ run.workflow_version.version_number }} · {{ run.trigger }}</p>
+  </div>
+  <a href="{% url 'executions:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+</div>
+
+<div class="mt-8 grid gap-6 lg:grid-cols-3">
+  <div class="card lg:col-span-1">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Run</p>
+    <dl class="mt-4 space-y-4 text-sm">
+      <div><dt class="text-slate-500">Status</dt><dd class="font-medium text-slate-900">{{ run.status }}</dd></div>
+      <div><dt class="text-slate-500">Trigger</dt><dd class="font-medium text-slate-900">{{ run.trigger }}</dd></div>
+      <div><dt class="text-slate-500">Created by</dt><dd class="font-medium text-slate-900">{% if run.created_by %}{{ run.created_by.email }}{% else %}-{% endif %}</dd></div>
+      <div><dt class="text-slate-500">Created</dt><dd class="font-medium text-slate-900">{{ run.created_at|date:"Y-m-d H:i:s" }}</dd></div>
+      <div><dt class="text-slate-500">Started</dt><dd class="font-medium text-slate-900">{% if run.started_at %}{{ run.started_at|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</dd></div>
+      <div><dt class="text-slate-500">Finished</dt><dd class="font-medium text-slate-900">{% if run.finished_at %}{{ run.finished_at|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</dd></div>
+      {% if run.error %}<div><dt class="text-slate-500">Error</dt><dd class="break-words font-medium text-rose-700">{{ run.error }}</dd></div>{% endif %}
+    </dl>
+  </div>
+
+  <div class="card lg:col-span-2 space-y-6">
+    <div>
+      <div class="flex items-center justify-between gap-4">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Input</p>
+      </div>
+      {% if input_preview %}
+        <pre class="mt-3 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-slate-100">{{ input_preview }}</pre>
+        {% if input_full %}
+          <details class="mt-2">
+            <summary class="cursor-pointer text-xs text-slate-500">Show full input</summary>
+            <pre class="mt-2 overflow-x-auto rounded-xl bg-slate-100 p-4 text-xs leading-relaxed text-slate-800">{{ input_full }}</pre>
+          </details>
+        {% endif %}
+      {% else %}
+        <p class="mt-3 text-sm text-slate-500">No input.</p>
+      {% endif %}
+    </div>
+    <div>
+      <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Output</p>
+      {% if output_preview %}
+        <pre class="mt-3 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-slate-100">{{ output_preview }}</pre>
+        {% if output_full %}
+          <details class="mt-2">
+            <summary class="cursor-pointer text-xs text-slate-500">Show full output</summary>
+            <pre class="mt-2 overflow-x-auto rounded-xl bg-slate-100 p-4 text-xs leading-relaxed text-slate-800">{{ output_full }}</pre>
+          </details>
+        {% endif %}
+      {% else %}
+        <p class="mt-3 text-sm text-slate-500">No output yet.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="mt-8 card">
+  <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Steps</p>
+  <div class="mt-4 overflow-x-auto">
+    <table class="min-w-full divide-y divide-slate-200 text-sm">
+      <thead class="text-left text-xs uppercase tracking-wider text-slate-500">
+        <tr>
+          <th class="py-2 pr-4 font-semibold">#</th>
+          <th class="py-2 pr-4 font-semibold">Name</th>
+          <th class="py-2 pr-4 font-semibold">Type</th>
+          <th class="py-2 pr-4 font-semibold">Status</th>
+          <th class="py-2 pr-4 font-semibold">Attempts</th>
+          <th class="py-2 pr-4 font-semibold">Error</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for step in steps %}
+          <tr class="align-top">
+            <td class="py-3 pr-4 text-slate-500">{{ step.obj.step_index }}</td>
+            <td class="py-3 pr-4 font-medium text-slate-900">{{ step.obj.step_name }}</td>
+            <td class="py-3 pr-4 text-slate-600">{{ step.obj.step_type }}</td>
+            <td class="py-3 pr-4"><span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{{ step.obj.status }}</span></td>
+            <td class="py-3 pr-4 text-slate-600">{{ step.obj.attempts }}</td>
+            <td class="py-3 pr-4 text-rose-700">{{ step.obj.error|default:"-" }}</td>
+          </tr>
+          {% if step.output_preview %}
+            <tr>
+              <td></td>
+              <td colspan="5" class="pb-4 pr-4">
+                <pre class="overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-800">{{ step.output_preview }}</pre>
+                {% if step.output_full %}
+                  <details class="mt-2">
+                    <summary class="cursor-pointer text-xs text-slate-500">Show full step output</summary>
+                    <pre class="mt-2 overflow-x-auto rounded-lg bg-slate-100 p-3 text-xs text-slate-800">{{ step.output_full }}</pre>
+                  </details>
+                {% endif %}
+              </td>
+            </tr>
+          {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

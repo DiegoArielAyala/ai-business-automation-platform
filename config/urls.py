@@ -6,4 +6,5 @@ urlpatterns = [
     path("", include("apps.core.urls")),
     path("accounts/", include("apps.accounts.urls")),
     path("workflows/", include("apps.workflows.urls")),
+    path("executions/", include("apps.executions.urls")),
 ]

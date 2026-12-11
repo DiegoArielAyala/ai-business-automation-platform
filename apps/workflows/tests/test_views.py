@@ -2,6 +2,7 @@ import pytest
 from django.urls import reverse
 
 from apps.accounts.tests.factories import MembershipFactory, OrganizationFactory, UserFactory
+from apps.executions.models import WorkflowRun
 from apps.workflows.models import Workflow, WorkflowVersion
 from apps.workflows.services import create_workflow_version
 from apps.workflows.tests.factories import WorkflowFactory, sample_definition
@@ -199,3 +200,112 @@ def test_create_workflow_requires_authentication(client):
     assert response.status_code == 302
     assert response.url.startswith("/accounts/login/")
     assert Workflow.objects.count() == 0
+
+
+def test_run_now_creates_manual_run(client):
+    membership = MembershipFactory()
+    workflow = WorkflowFactory(organization=membership.organization, is_active=True)
+    create_workflow_version(
+        organization=membership.organization,
+        workflow_id=workflow.id,
+        definition=sample_definition(),
+    )
+    client.force_login(membership.user)
+
+    response = client.post(
+        reverse("workflows:run", args=[workflow.id]),
+        {"input_json": '{"email": "lead@example.com"}'},
+    )
+
+    assert response.status_code == 302
+    run = WorkflowRun.objects.get(workflow=workflow)
+    assert run.trigger == WorkflowRun.Trigger.MANUAL
+    assert run.created_by == membership.user
+    assert run.input == {"email": "lead@example.com"}
+    assert response.url == reverse("executions:detail", args=[run.id])
+
+
+def test_run_now_rejects_invalid_json(client):
+    membership = MembershipFactory()
+    workflow = WorkflowFactory(organization=membership.organization, is_active=True)
+    create_workflow_version(
+        organization=membership.organization,
+        workflow_id=workflow.id,
+        definition=sample_definition(),
+    )
+    client.force_login(membership.user)
+
+    response = client.post(reverse("workflows:run", args=[workflow.id]), {"input_json": "{"})
+
+    assert response.status_code == 200
+    assert WorkflowRun.objects.count() == 0
+
+
+def test_run_now_rejects_non_object_json(client):
+    membership = MembershipFactory()
+    workflow = WorkflowFactory(organization=membership.organization, is_active=True)
+    create_workflow_version(
+        organization=membership.organization,
+        workflow_id=workflow.id,
+        definition=sample_definition(),
+    )
+    client.force_login(membership.user)
+
+    response = client.post(reverse("workflows:run", args=[workflow.id]), {"input_json": "[]"})
+
+    assert response.status_code == 200
+    assert WorkflowRun.objects.count() == 0
+
+
+def test_run_now_rejects_oversized_input(client):
+    membership = MembershipFactory()
+    workflow = WorkflowFactory(organization=membership.organization, is_active=True)
+    create_workflow_version(
+        organization=membership.organization,
+        workflow_id=workflow.id,
+        definition=sample_definition(),
+    )
+    client.force_login(membership.user)
+
+    response = client.post(
+        reverse("workflows:run", args=[workflow.id]),
+        {"input_json": '{"data": "%s"}' % ("x" * 12000)},
+    )
+
+    assert response.status_code == 200
+    assert WorkflowRun.objects.count() == 0
+
+
+def test_run_now_rejects_inactive_workflow(client):
+    membership = MembershipFactory()
+    workflow = WorkflowFactory(organization=membership.organization, is_active=False)
+    create_workflow_version(
+        organization=membership.organization,
+        workflow_id=workflow.id,
+        definition=sample_definition(),
+    )
+    client.force_login(membership.user)
+
+    response = client.post(reverse("workflows:run", args=[workflow.id]), {"input_json": "{}"})
+
+    assert response.status_code == 404
+    assert WorkflowRun.objects.count() == 0
+
+
+def test_run_now_is_scoped_to_active_organization(client):
+    own = MembershipFactory()
+    foreign = MembershipFactory()
+    foreign_workflow = WorkflowFactory(organization=foreign.organization, is_active=True)
+    create_workflow_version(
+        organization=foreign.organization,
+        workflow_id=foreign_workflow.id,
+        definition=sample_definition(),
+    )
+    client.force_login(own.user)
+
+    response = client.post(
+        reverse("workflows:run", args=[foreign_workflow.id]), {"input_json": "{}"}
+    )
+
+    assert response.status_code == 404
+    assert WorkflowRun.objects.count() == 0

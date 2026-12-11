@@ -91,11 +91,34 @@ AUTH_USER_MODEL = "accounts.User"
 
 # AI. "fake" keeps tests and local development deterministic and free.
 AI_PROVIDER = env("AI_PROVIDER", default="fake")
+AI_MAX_INPUT_CHARS = env.int("AI_MAX_INPUT_CHARS", default=4000)
+AI_MAX_OUTPUT_TOKENS = env.int("AI_MAX_OUTPUT_TOKENS", default=500)
+AI_ORG_DAILY_RUN_LIMIT = env.int("AI_ORG_DAILY_RUN_LIMIT", default=100)
+AI_ORG_DAILY_TOKEN_LIMIT = env.int("AI_ORG_DAILY_TOKEN_LIMIT", default=50000)
+AI_GLOBAL_DAILY_TOKEN_LIMIT = env.int("AI_GLOBAL_DAILY_TOKEN_LIMIT", default=200000)
+AI_ORG_CONCURRENCY_LIMIT = env.int("AI_ORG_CONCURRENCY_LIMIT", default=2)
+
+# Run creation rate limits (best-effort, enforced atomically per workflow lock).
+MANUAL_RUNS_PER_MINUTE = env.int("MANUAL_RUNS_PER_MINUTE", default=10)
+WEBHOOK_RUNS_PER_MINUTE = env.int("WEBHOOK_RUNS_PER_MINUTE", default=10)
+ORG_RUNS_PER_MINUTE = env.int("ORG_RUNS_PER_MINUTE", default=30)
+# System-wide hard cap across all organizations (0 disables it).
+SYSTEM_RUNS_PER_MINUTE = env.int("SYSTEM_RUNS_PER_MINUTE", default=120)
 
 # Worker. A lease must outlive the slowest step; otherwise a live worker can be
 # mistaken for a dead one and the step can be executed twice.
 WORKER_LEASE_SECONDS = env.int("WORKER_LEASE_SECONDS", default=300)
 WORKER_ID = env("WORKER_ID", default="")
+
+# Outbound URL policy (SSRF). Private/local targets are always blocked except
+# link-local/metadata. The allowlist limits which public hosts may be called;
+# OUTBOUND_REQUIRE_ALLOWLIST makes an empty allowlist deny everything (enabled
+# in production). Private networks are only reachable when explicitly allowed
+# (local development against fake local services).
+OUTBOUND_ALLOWED_HOSTS = env.list("OUTBOUND_ALLOWED_HOSTS", default=[])
+OUTBOUND_REQUIRE_ALLOWLIST = env.bool("OUTBOUND_REQUIRE_ALLOWLIST", default=False)
+OUTBOUND_ALLOW_PRIVATE_NETWORKS = env.bool("OUTBOUND_ALLOW_PRIVATE_NETWORKS", default=False)
+
 LOGIN_REDIRECT_URL = "core:dashboard"
 LOGOUT_REDIRECT_URL = "accounts:login"
 LOGIN_URL = "accounts:login"

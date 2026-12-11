@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Executions | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+  <div>
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Workspace</p>
+    <h1 class="mt-1 text-3xl font-semibold tracking-tight">Executions</h1>
+    <p class="mt-2 text-sm text-slate-500">Workflow runs for {{ organization.name }}.</p>
+  </div>
+</div>
+
+<div class="mt-8">
+  {% if runs %}
+    <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <table class="min-w-full divide-y divide-slate-200 text-sm">
+        <thead class="bg-slate-50 text-left text-xs uppercase tracking-wider text-slate-500">
+          <tr>
+            <th class="px-6 py-3 font-semibold">Run</th>
+            <th class="px-6 py-3 font-semibold">Workflow</th>
+            <th class="px-6 py-3 font-semibold">Trigger</th>
+            <th class="px-6 py-3 font-semibold">Status</th>
+            <th class="px-6 py-3 font-semibold">Created</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for run in runs %}
+            <tr>
+              <td class="px-6 py-4"><a class="link" href="{% url 'executions:detail' run.id %}">Run {{ run.id }}</a></td>
+              <td class="px-6 py-4 text-slate-700">{{ run.workflow.name }}</td>
+              <td class="px-6 py-4 text-slate-600">{{ run.trigger }}</td>
+              <td class="px-6 py-4">
+                <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{{ run.status }}</span>
+              </td>
+              <td class="px-6 py-4 text-slate-500">{{ run.created_at|date:"Y-m-d H:i" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card">
+      <p class="text-slate-600">No executions yet.</p>
+      <p class="mt-2 text-sm text-slate-500">Run a workflow manually to see its execution history here.</p>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

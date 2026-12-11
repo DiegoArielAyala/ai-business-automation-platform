@@ -1,7 +1,28 @@
 from django import forms
+from django.core.exceptions import ValidationError
 from pydantic import ValidationError as PydanticValidationError
 
 from .schema import format_validation_errors, validate_workflow_definition
+
+
+class ManualRunForm(forms.Form):
+    """Manual run input. Accepts a JSON object (or empty for {})."""
+
+    input_json = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 8, "placeholder": '{"email": "lead@example.com"}'}),
+        label="Input JSON",
+        help_text="JSON object passed to the workflow. Leave empty for {}.",
+    )
+
+    def clean_input_json(self):
+        from apps.executions.services import validate_manual_run_input
+
+        raw = self.cleaned_data.get("input_json") or ""
+        try:
+            return validate_manual_run_input(raw)
+        except ValidationError as exc:
+            raise forms.ValidationError(exc.messages[0] if exc.messages else str(exc)) from exc
 
 
 class WorkflowCreateForm(forms.Form):

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import secrets
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -16,6 +17,7 @@ class Workflow(TenantModel):
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
+    webhook_token = models.CharField(max_length=64, unique=True, editable=False, blank=True)
 
     class Meta:
         constraints = [
@@ -25,6 +27,11 @@ class Workflow(TenantModel):
             ),
         ]
         ordering = ["name"]
+
+    def save(self, *args, **kwargs):
+        if not self.webhook_token:
+            self.webhook_token = secrets.token_urlsafe(32)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name

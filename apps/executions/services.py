@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import socket
@@ -6,20 +7,27 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.ai.providers import AIRequest, get_ai_provider
+from apps.accounts.models import Organization
+from apps.ai.providers import AIProviderError, AIRequest, get_ai_provider
 from apps.workflows.models import Workflow
 from apps.workflows.schema import StepType
 
 from .delivery import deliver_step, get_http_client
-from .models import StepRun, WorkflowRun
+from .models import AIUsageRecord, StepRun, WorkflowRun
 
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
+MAX_MANUAL_INPUT_BYTES = 10 * 1024
+MANUAL_RUNS_PER_MINUTE = 10
+WEBHOOK_RUNS_PER_MINUTE = 10
+# Fixed 32-bit key for the system-wide rate-limit advisory lock (Postgres only,
+# ADR 0002). Must fit in a signed bigint-friendly int4 range for pg_advisory_xact_lock.
+_SYSTEM_RATE_LOCK_KEY = 0x53595354  # "SYST"
 _WORKER_ID: str | None = None
 
 
@@ -37,7 +45,8 @@ def get_run(*, organization, run_id):
     """Return a run only when it belongs to the active organization."""
     return (
         WorkflowRun.objects.for_organization(organization)
-        .select_related("workflow", "workflow_version")
+        .select_related("workflow", "workflow_version", "created_by")
+        .prefetch_related("steps")
         .filter(pk=run_id)
         .first()
     )
@@ -53,27 +62,137 @@ def list_runs(*, organization, workflow_id=None):
     return runs
 
 
+def validate_manual_run_input(raw_input: str) -> dict:
+    """Validate manual run JSON input.
+
+    Accepts an empty string as ``{}``. Enforces a 10 KB max and object-only JSON.
+    """
+    raw = "" if raw_input is None else str(raw_input)
+    if not raw.strip():
+        return {}
+    size = len(raw.encode("utf-8"))
+    if size > MAX_MANUAL_INPUT_BYTES:
+        raise ValidationError(f"Input must be at most {MAX_MANUAL_INPUT_BYTES} bytes.")
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValidationError("Input must be valid JSON.") from exc
+
+    if not isinstance(data, dict):
+        raise ValidationError("Input must be a JSON object.")
+    return data
+
+
+def _enforce_system_rate_limit(*, now):
+    """Hard cap across all organizations.
+
+    Counting a global counter needs a lock that is not tied to a single row, so we
+    take a Postgres advisory lock for the duration of the surrounding transaction.
+    ``pg_advisory_xact_lock`` is released automatically on commit/rollback, so the
+    count + insert stay atomic without a dedicated counter table.
+    """
+    limit = int(getattr(settings, "SYSTEM_RUNS_PER_MINUTE", 0))
+    if limit <= 0:
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [_SYSTEM_RATE_LOCK_KEY])
+    window_start = now - timedelta(minutes=1)
+    system_count = WorkflowRun.objects.filter(
+        trigger__in=[WorkflowRun.Trigger.MANUAL, WorkflowRun.Trigger.WEBHOOK],
+        created_at__gte=window_start,
+    ).count()
+    if system_count >= limit:
+        raise ValidationError(
+            f"Rate limit exceeded: maximum {limit} runs per minute for the whole system."
+        )
+
+
 @transaction.atomic
-def start_run(*, organization, workflow_id, trigger=WorkflowRun.Trigger.MANUAL, input_data=None):
+def start_run(
+    *,
+    organization,
+    workflow_id,
+    trigger=WorkflowRun.Trigger.MANUAL,
+    input_data=None,
+    created_by=None,
+    enforce_active=True,
+):
     """Create a run pinned to the workflow's latest version and its step rows.
 
     Returns ``None`` when the workflow does not belong to the active
     organization, so callers cannot start runs for foreign data.
     """
-    workflow = Workflow.objects.for_organization(organization).filter(pk=workflow_id).first()
+    # Lock ordering: organization first, then workflow. Every rate-limit check in
+    # this function follows this order so concurrent requests serialize instead of
+    # deadlocking, and the org-wide count cannot race.
+    Organization.objects.select_for_update().filter(pk=organization.pk).first()
+    workflow = (
+        Workflow.objects.for_organization(organization)
+        .select_for_update()
+        .filter(pk=workflow_id)
+        .first()
+    )
     if workflow is None:
         return None
+    if enforce_active and not workflow.is_active:
+        raise ValidationError("Inactive workflows cannot be executed.")
+
+    if trigger in {WorkflowRun.Trigger.MANUAL, WorkflowRun.Trigger.WEBHOOK}:
+        window_start = timezone.now() - timedelta(minutes=1)
+
+        setting_name = (
+            "MANUAL_RUNS_PER_MINUTE"
+            if trigger == WorkflowRun.Trigger.MANUAL
+            else "WEBHOOK_RUNS_PER_MINUTE"
+        )
+        default_limit = (
+            MANUAL_RUNS_PER_MINUTE
+            if trigger == WorkflowRun.Trigger.MANUAL
+            else WEBHOOK_RUNS_PER_MINUTE
+        )
+        workflow_limit = int(getattr(settings, setting_name, default_limit))
+        workflow_count = WorkflowRun.objects.filter(
+            organization=organization,
+            workflow=workflow,
+            trigger=trigger,
+            created_at__gte=window_start,
+        ).count()
+        if workflow_count >= workflow_limit:
+            raise ValidationError(
+                f"Rate limit exceeded: maximum {workflow_limit} {trigger} runs per minute for this workflow."
+            )
+
+        # Org-wide top: all manual + webhook runs across every workflow.
+        org_limit = int(settings.ORG_RUNS_PER_MINUTE)
+        org_count = WorkflowRun.objects.filter(
+            organization=organization,
+            trigger__in=[WorkflowRun.Trigger.MANUAL, WorkflowRun.Trigger.WEBHOOK],
+            created_at__gte=window_start,
+        ).count()
+        if org_count >= org_limit:
+            raise ValidationError(
+                f"Rate limit exceeded: maximum {org_limit} runs per minute for this organization."
+            )
+
+        _enforce_system_rate_limit(now=timezone.now())
 
     version = workflow.versions.first()
     if version is None:
         raise ValidationError("A workflow needs at least one version before it can run.")
+
+    if input_data is None:
+        input_data = {}
+    if not isinstance(input_data, dict):
+        raise ValidationError("Input must be a JSON object.")
 
     run = WorkflowRun(
         organization=organization,
         workflow=workflow,
         workflow_version=version,
         trigger=trigger,
-        input=input_data or {},
+        input=input_data,
+        created_by=created_by,
     )
     run.full_clean()
     run.save()
@@ -176,14 +295,159 @@ def _owned_step(step):
     )
 
 
-def _execute_ai_step(step, provider):
+def _estimate_total_tokens(request: AIRequest) -> int:
+    # Cheap deterministic estimate used for preflight quota checks.
+    text = request.prompt + "\n" + json.dumps(request.input, sort_keys=True, ensure_ascii=False)
+    return max(1, len(text) // 4) + int(request.max_output_tokens)
+
+
+def _reserve_ai_usage(step, provider, request: AIRequest, now):
+    total_estimate = _estimate_total_tokens(request)
+    input_limit = int(settings.AI_MAX_INPUT_CHARS)
+    text_len = len(request.prompt) + len(
+        json.dumps(request.input, sort_keys=True, ensure_ascii=False)
+    )
+    if text_len > input_limit:
+        AIUsageRecord.objects.create(
+            organization=step.organization,
+            run=step.run,
+            step_run=step,
+            provider=getattr(provider, "name", "unknown"),
+            model=getattr(provider, "model", ""),
+            status=AIUsageRecord.Status.BLOCKED,
+            total_tokens=0,
+            error="AI input exceeds configured size limit.",
+        )
+        raise AIProviderError("AI input exceeds configured size limit.")
+
+    window_start = now - timedelta(days=1)
+
+    org_ai_runs = (
+        AIUsageRecord.objects.filter(
+            organization=step.organization,
+            created_at__gte=window_start,
+            status=AIUsageRecord.Status.SUCCEEDED,
+        )
+        .values("run_id")
+        .distinct()
+        .count()
+    )
+    if org_ai_runs >= int(settings.AI_ORG_DAILY_RUN_LIMIT):
+        AIUsageRecord.objects.create(
+            organization=step.organization,
+            run=step.run,
+            step_run=step,
+            provider=getattr(provider, "name", "unknown"),
+            model=getattr(provider, "model", ""),
+            status=AIUsageRecord.Status.BLOCKED,
+            total_tokens=0,
+            error="Organization daily AI run quota exceeded.",
+        )
+        raise AIProviderError("Organization daily AI run quota exceeded.")
+
+    org_usage = AIUsageRecord.objects.filter(
+        organization=step.organization,
+        created_at__gte=window_start,
+        status__in=[AIUsageRecord.Status.SUCCEEDED, AIUsageRecord.Status.BLOCKED],
+    )
+    org_tokens = sum(org_usage.values_list("total_tokens", flat=True))
+    global_tokens = sum(
+        AIUsageRecord.objects.filter(
+            created_at__gte=window_start,
+            status__in=[AIUsageRecord.Status.SUCCEEDED, AIUsageRecord.Status.BLOCKED],
+        ).values_list("total_tokens", flat=True)
+    )
+
+    if org_tokens + total_estimate > int(settings.AI_ORG_DAILY_TOKEN_LIMIT):
+        AIUsageRecord.objects.create(
+            organization=step.organization,
+            run=step.run,
+            step_run=step,
+            provider=getattr(provider, "name", "unknown"),
+            model=getattr(provider, "model", ""),
+            status=AIUsageRecord.Status.BLOCKED,
+            total_tokens=0,
+            error="Organization daily AI token quota exceeded.",
+        )
+        raise AIProviderError("Organization daily AI token quota exceeded.")
+
+    if global_tokens + total_estimate > int(settings.AI_GLOBAL_DAILY_TOKEN_LIMIT):
+        AIUsageRecord.objects.create(
+            organization=step.organization,
+            run=step.run,
+            step_run=step,
+            provider=getattr(provider, "name", "unknown"),
+            model=getattr(provider, "model", ""),
+            status=AIUsageRecord.Status.BLOCKED,
+            total_tokens=0,
+            error="Global daily AI token quota exceeded.",
+        )
+        raise AIProviderError("Global daily AI token quota exceeded.")
+
+    running_ai = (
+        StepRun.objects.filter(
+            organization=step.organization,
+            status=StepRun.Status.RUNNING,
+            step_type=StepType.AI,
+        )
+        .exclude(pk=step.pk)
+        .count()
+    )
+    if running_ai >= int(settings.AI_ORG_CONCURRENCY_LIMIT):
+        AIUsageRecord.objects.create(
+            organization=step.organization,
+            run=step.run,
+            step_run=step,
+            provider=getattr(provider, "name", "unknown"),
+            model=getattr(provider, "model", ""),
+            status=AIUsageRecord.Status.BLOCKED,
+            total_tokens=0,
+            error="Organization AI concurrency limit exceeded.",
+        )
+        raise AIProviderError("Organization AI concurrency limit exceeded.")
+
+    return total_estimate
+
+
+def _execute_ai_step(step, provider, now=None):
+    now = now or timezone.now()
     definition = step.run.workflow_version.definition
     step_definition = definition["steps"][step.step_index]
-    response = provider.run(
-        AIRequest(
-            prompt=step_definition["prompt"],
-            input=step.run.input,
+    request = AIRequest(
+        prompt=step_definition["prompt"],
+        input=step.run.input,
+        max_output_tokens=min(int(settings.AI_MAX_OUTPUT_TOKENS), 8000),
+    )
+    estimate = _reserve_ai_usage(step, provider, request, now)
+    try:
+        response = provider.run(request)
+    except Exception as exc:
+        AIUsageRecord.objects.create(
+            organization=step.organization,
+            run=step.run,
+            step_run=step,
+            provider=getattr(provider, "name", "unknown"),
+            model=getattr(provider, "model", ""),
+            status=AIUsageRecord.Status.FAILED,
+            total_tokens=estimate,
+            error=str(exc)[:500],
         )
+        raise
+
+    total_tokens = int(response.input_tokens or 0) + int(response.output_tokens or 0)
+    if total_tokens <= 0:
+        total_tokens = estimate
+    AIUsageRecord.objects.create(
+        organization=step.organization,
+        run=step.run,
+        step_run=step,
+        provider=response.provider,
+        model=response.model,
+        status=AIUsageRecord.Status.SUCCEEDED,
+        input_tokens=int(response.input_tokens or 0),
+        output_tokens=int(response.output_tokens or 0),
+        total_tokens=total_tokens,
+        error="",
     )
     step.output = response.model_dump(mode="json")
 
@@ -331,7 +595,7 @@ def execute_step(step, *, provider=None, client=None, now=None):
 
     try:
         if step.step_type == StepType.AI:
-            _execute_ai_step(step, provider or get_ai_provider())
+            _execute_ai_step(step, provider or get_ai_provider(), now=now)
         else:
             deliver_step(step, client or get_http_client())
     except Exception as exc:  # noqa: BLE001 - worker boundary records any failure

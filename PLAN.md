@@ -1,0 +1,250 @@
+# Plan de desarrollo — AI Business Automation Platform
+
+## Contexto
+
+- Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
+- Fecha de reconstrucción: 2026-12-10.
+- Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
+- Estado actual: **Fase 3 en progreso**. Aplicación local, no desplegada, no lista para producción.
+
+## Objetivo del producto (V1)
+
+Plataforma SaaS para automatizar procesos de negocio con workflows, integraciones e IA.
+
+Caso de uso inicial: **triage de leads**.
+
+1. Entra un lead (webhook o ejecución manual).
+2. Un paso de IA clasifica y extrae campos estructurados.
+3. El resultado se envía a Slack o a un endpoint HTTP.
+4. Se registra cada ejecución y paso para depuración/auditoría.
+
+## Decisiones cerradas
+
+| Decisión | Elección |
+|---|---|
+| Producto V1 | Lead triage |
+| Arquitectura | Monolito modular en Django |
+| Base de datos/cola | PostgreSQL; cola en DB con `FOR UPDATE SKIP LOCKED` (sin Redis/Celery en V1) |
+| Frontend | Django templates + HTMX + Tailwind (CLI standalone, sin Node) |
+| Auth | Django nativo, email/password, custom user model desde el día 1 |
+| Tenancy | `organization_id` por fila; aislamiento por membresía activa; sin confiar en org enviada por cliente |
+| Workflows | Formulario lineal en V1; modelo preparado para canvas futuro |
+| Versionado | `Workflow` + `WorkflowVersion` inmutable en JSONB validado; `WorkflowRun` apunta a la versión exacta |
+| Triggers V1 | Webhook + ejecución manual |
+| Integraciones V1 | HTTP genérico + Slack Incoming Webhook |
+| IA | Salida estructurada validada; interfaz `AIProvider` |
+| Proveedor IA | `FakeAIProvider` por defecto en tests/dev; Gemini candidato para demo (evaluar en fase 4); Ollama descartado del proyecto |
+| Despliegue | Local-first ahora; portable a demo pública después |
+| Presupuesto | ~0 € en desarrollo |
+
+## Fuera de alcance (V1)
+
+- Canvas visual, ramificaciones, schedules.
+- Slack App/OAuth (solo Incoming Webhook).
+- Invitaciones/roles avanzados/facturación.
+- API pública con API keys, RAG/documentos.
+- Reintentos manuales desde UI.
+- Microservicios, Kubernetes, Redis, Celery, S3, Sentry obligatorio.
+
+## Principios transversales (obligatorios)
+
+Estos requisitos aplican desde la fase donde se implementa cada funcionalidad. No se posponen como “hardening” final, salvo mejoras adicionales de producción.
+
+### 1. Seguridad
+
+- **Aislamiento por organización:** toda lectura/escritura de datos tenant-owned filtra por organización resuelta en servidor. Nunca confiar en `organization_id` del cliente.
+- **Autenticación y autorización:** endpoints privados requieren usuario autenticado y membresía válida; webhooks públicos requieren token secreto por workflow/trigger y validación de firma/token.
+- **Validación de entrada:** payloads JSON, formularios y definiciones de workflow validados con schema/límites (tamaño, tipos, campos permitidos).
+- **SSRF y egreso:** URLs de HTTP/Slack son input controlado por usuario. Antes de habilitar entregas reales en entornos no locales, aplicar validación de esquema/host, allowlist o bloqueo de rangos privados/link-local/metadata, y timeout estricto. En local se documenta el riesgo; en demo/prod no se permite salida arbitraria.
+- **Rate limiting:** aplicar límites en login/signup, webhook de ingesta y ejecución manual para evitar abuso y consumo descontrolado.
+- **Secretos:** nunca exponer API keys/tokens en logs, respuestas o repo. Configuración por variables de entorno.
+- **Manejo de errores:** respuestas sin stack traces ni detalles internos sensibles.
+
+### 2. Control de consumo de IA
+
+Antes de integrar un proveedor real (Gemini u otro), deben existir controles técnicos y pruebas.
+
+- **Límites de entrada/salida:** máximo de caracteres/tokens de entrada y máximo de tokens de salida por request.
+- **Cuotas por organización/usuario:** límite diario/mensual de ejecuciones y/o tokens; rechazo claro al superar cuota.
+- **Límite global:** tope global de uso para proteger el presupuesto de la demo.
+- **Concurrencia:** límite de llamadas IA simultáneas por worker/proceso y por organización para evitar ráfagas.
+- **Timeouts y reintentos:** timeout por llamada; reintento solo en errores transitorios; sin bucles infinitos.
+- **Registro de uso:** persistir por ejecución/organización el proveedor, modelo, tokens estimados/reales (si disponibles), estado y costo estimado.
+- **Modo seguro por defecto:** desarrollo/tests usan `FakeAIProvider`; proveedor real deshabilitado salvo configuración explícita.
+- **Datos:** la demo usa datos sintéticos; no enviar PII real a proveedores externos sin evaluación explícita.
+
+### 3. Infraestructura, almacenamiento y recursos
+
+- **Límites de payload:** tamaño máximo para webhooks, inputs manuales, definiciones de workflow y respuestas externas almacenadas.
+- **Retención/crecimiento:** definir política de retención o tope para runs/steps/logs/respuestas guardadas; evitar crecimiento infinito.
+- **Almacenamiento local:** no generar archivos grandes innecesarios; evitar descargas duplicadas; verificar espacio en disco antes de operaciones pesadas (modelos, datasets, imágenes Docker grandes).
+- **Recursos de proceso:** worker con límites razonables (`WORKER_LEASE_SECONDS`, backoff, cantidad de pasos por ciclo); evitar polling agresivo.
+- **Coste operativo:** toda integración externa nueva debe evaluar coste, cuotas y plan de apagado/limitación.
+
+## Hoja de ruta
+
+### Fase 1 — Fundación ✅
+
+**Objetivo:** base ejecutable, testeada y con aislamiento por tenant.
+
+- [x] Repo, tooling, Docker Compose (PostgreSQL), Makefile, CI.
+- [x] ADRs iniciales.
+- [x] Custom user model (email), signup/login/logout.
+- [x] Organización + membresía owner al registrarse.
+- [x] Aislamiento por organización (middleware + servicios + tests).
+- [x] `/health/`, templates base, Tailwind.
+- [x] README y checks de CI.
+
+**Criterios de aceptación**
+- [x] `make setup`, `make db`, `make migrate`, `make test` funcionan desde cero.
+- [x] Registro, login y logout operativos.
+- [x] Un usuario no puede ver/modificar datos de otra organización (tests de aislamiento).
+- [x] `/health/` responde 200.
+- [x] CI en verde (tests/checks relevantes).
+
+**Evidencia:** commits `888e524`, `155ccd3`, `e0b59c3`.
+
+### Fase 2 — Workflows ✅
+
+**Objetivo:** definir workflows lineales versionados y editables desde UI.
+
+- [x] Modelos `Workflow` y `WorkflowVersion` (inmutable, JSONB).
+- [x] Validación de definición con Pydantic (`schema_version`).
+- [x] Servicio de creación/publicación de versión.
+- [x] UI: lista, creación, detalle de workflow.
+- [x] Tests de schema, servicios, vistas y tenancy.
+
+**Criterios de aceptación**
+- [x] Una definición inválida es rechazada con errores claros.
+- [x] Publicar cambios crea una nueva versión; las versiones publicadas no se mutan.
+- [x] La UI permite crear y ver workflows dentro de la organización activa.
+- [x] Tests prueban acceso cross-org bloqueado en vistas/servicios.
+
+**Evidencia:** commits `fe87413`, `30f2f83`.
+
+### Fase 3 — Motor de ejecución 🚧
+
+**Objetivo:** ejecutar workflows de forma confiable y auditable.
+
+- [x] 3.1 Modelos `WorkflowRun` / `StepRun` + servicio de creación de run.
+- [x] 3.1 Capa IA: interfaz `AIProvider` + `FakeAIProvider` determinista.
+- [x] 3.2 Worker con comando `run_worker` (incluye `--once`).
+- [x] 3.2 Claim de pasos pendientes con `FOR UPDATE SKIP LOCKED`.
+- [x] 3.2 Ejecución ordenada de pasos, estados, errores, reintentos con backoff.
+- [x] 3.3 Delivery Slack (Incoming Webhook) y HTTP genérico.
+- [x] 3.3 Contrato de templates `$name`, idempotency key HTTP, timeout/redacción de respuesta.
+- [x] 3.4 Leases, recuperación de pasos expirados, fencing token, concurrencia.
+- [x] 3.5 Endpoint webhook para ingesta de leads (token por workflow/trigger, validación de payload, límite de tamaño/rate limit).
+- [x] 3.6 Ejecución manual desde UI (“Run now”) con input JSON validado y control de permisos/rate limit.
+- [x] 3.7 Pantallas de listado/detalle de ejecuciones (runs y steps) con aislamiento por organización.
+- [x] 3.8 Registro de uso de IA (`AIUsageRecord`) y límites/cuotas/concurrencia básicos.
+- [x] 3.9 Validación/seguridad de entrega: protección SSRF/allowlist para URLs salientes antes de habilitar en demo/prod.
+
+**Criterios de aceptación**
+- [x] El worker no ejecuta el mismo step dos veces en estado interno por reclamo concurrente (SKIP LOCKED + fencing).
+- [x] Un step fallido reintenta con backoff y termina en estado fallido tras agotar intentos.
+- [x] Un step huérfano (lease expirado) se recupera y se reintenta o falla según intentos.
+- [x] El webhook rechaza requests sin token válido, payload inválido, payload sobredimensionado o exceso de rate.
+- [x] “Run now” solo lo ejecuta un usuario autenticado/autorizado de la organización dueña del workflow.
+- [x] La UI de ejecuciones muestra runs/steps solo de la organización activa y permite depurar estado/error/output.
+- [x] No se puede disparar ni ver ejecuciones de otra organización (tests cross-org).
+- [x] Las URLs de entrega se validan según política de entorno (local documentado; demo/prod con protección SSRF/allowlist).
+- [ ] Existen límites de tamaño para payload/input/output almacenado y logs sin secretos.
+- [x] Pruebas automatizadas cubren éxito, fallo, retry, recuperación, concurrencia y seguridad básica.
+
+**Evidencia:** commits `d67a86e`, `4209abd`, `737f48f`, `1e28db0`.
+
+### Fase 4 — IA + conectores + trigger real ⏳
+
+**Objetivo:** cerrar el flujo end-to-end de lead triage.
+
+- [ ] Diseñar/implementar controles de consumo IA antes de habilitar Gemini (tokens, cuotas org/usuario, límite global, concurrencia, timeout).
+- [ ] Implementar `AIUsageRecord` (u equivalente) y validaciones previas a la llamada al proveedor.
+- [ ] Spike/evaluación de Gemini detrás de `AIProvider` (sin acoplar dominio al SDK).
+- [ ] Configuración segura de credenciales/secrets por entorno; proveedor real apagado por defecto.
+- [ ] Webhook autenticado (token por workflow/trigger), validación de payload y auditoría mínima.
+- [ ] Flujo E2E: webhook/manual → run → AI → Slack/HTTP → historial visible.
+- [ ] Pruebas de integración con adaptadores falsos y pruebas de límites/cuotas.
+
+**Criterios de aceptación**
+- [ ] Gemini (si se habilita) solo funciona detrás de `AIProvider` y con configuración explícita.
+- [ ] Ninguna llamada real a IA se ejecuta si falta cuota, excede límites de entrada/salida o supera concurrencia permitida.
+- [ ] El uso de IA queda registrado con organización, workflow/run, proveedor/modelo y métricas disponibles.
+- [ ] El flujo E2E completo pasa en test/CI usando `FakeAIProvider` y entregas fake.
+- [ ] Existe un smoke test manual/documentado para proveedor real con datos sintéticos y límites bajos.
+- [ ] Los errores de proveedor/cuota son visibles y seguros (sin filtrar secretos).
+
+### Fase 5 — Endurecimiento y demo ⏳
+
+**Objetivo:** demo pública segura y operable.
+
+- [ ] Hardening: SSRF/egress, rate limits, validaciones, límites de payload y retención.
+- [ ] Observabilidad mínima: logs estructurados, health checks, errores claros.
+- [ ] Deploy portátil (Render/Fly/Railway/VPS) con bajo costo.
+- [ ] Migraciones/operación controlada, smoke tests.
+
+**Criterios de aceptación**
+- [ ] La demo corre con configuración por entorno y secretos fuera del código.
+- [ ] Endpoints públicos tienen rate limiting y validación de payload.
+- [ ] La política de URLs salientes bloquea destinos no permitidos en demo/prod.
+- [ ] Hay health check, logs útiles y procedimiento básico de rollback/migración.
+- [ ] Se ejecuta smoke E2E post-deploy con datos sintéticos.
+
+### Fase 6 — Extensiones ⏳
+
+**Objetivo:** capacidades de producto posteriores a V1.
+
+- [ ] Reintentos manuales desde UI.
+- [ ] Schedules.
+- [ ] Ramificaciones/condiciones.
+- [ ] Canvas visual.
+- [ ] API pública/API keys.
+- [ ] Billing/roles avanzados/RAG.
+
+**Criterios de aceptación**
+- [ ] Cada extensión define alcance, riesgos de seguridad/coste, tests y criterio de rollout antes de implementarse.
+- [ ] No se habilita una extensión sin aislamiento tenant, límites de recursos y observabilidad mínima.
+
+## Prueba E2E mínima (definición)
+
+La prueba E2E principal debe demostrar el valor del producto de punta a punta. Se ejecuta en CI con dependencias fake/controladas.
+
+**Flujo E2E V1 (lead triage)**
+1. Crear organización y usuario owner (o fixture equivalente).
+2. Autenticarse como usuario de esa organización.
+3. Crear/publicar workflow lineal: `AI classify/extract` → `HTTP` o `Slack`.
+4. Disparar ejecución manual o webhook autenticado con un lead de prueba.
+5. El worker procesa el run hasta completar pasos.
+6. Verificar:
+   - se creó `WorkflowRun` y `StepRun`s con estados finales correctos;
+   - el paso IA produjo salida estructurada válida;
+   - la entrega recibió el payload esperado (fake HTTP/Slack server);
+   - la UI/detalle expone estado, input, output y errores;
+   - no hay acceso cross-org al run/workflow.
+7. Verificar caso de fallo controlado:
+   - proveedor/entrega falla transitoriamente → retry;
+   - exceso de cuota/rate limit/payload inválido → rechazo seguro.
+
+**Criterio de pase E2E**
+- El flujo completo termina en verde sin intervención manual.
+- Los asserts cubren aislamiento, estados, retries y resultado observable.
+
+## Riesgos / limitaciones conocidas
+
+- Delivery at-least-once: puede haber duplicados si el worker cae después del envío externo y antes de marcar éxito.
+- Slack Incoming Webhook no tiene deduplicación nativa.
+- HTTP tiene `Idempotency-Key`, pero el receptor debe deduplicar.
+- No hay heartbeat; el lease debe ser mayor al paso más lento.
+- URLs de HTTP/Slack son controladas por usuario; se validan con la política SSRF/allowlist (ADR 0008). Residual: DNS rebinding entre validación y conexión.
+- No hay UI de ejecuciones ni trigger webhook/manual implementado aún.
+- No hay controles de cuota/uso de IA implementados todavía; son requisito previo a proveedor real.
+
+## Próximo paso propuesto
+
+Cerrar la Fase 3 con el flujo mínimo visible y seguro:
+
+1. Endpoint webhook + acción “Run now” (auth/token, validación de payload, rate limit, tamaño máximo, aislamiento por organización).
+2. Listado/detalle de ejecuciones y pasos (solo organización activa).
+3. Pruebas de seguridad (cross-org), estados, retries, recuperación y manejo de errores.
+4. Definir e implementar base de `AIUsageRecord` + límites mínimos (aunque el proveedor real siga apagado).
+5. Definir política de validación de URLs salientes (SSRF/allowlist) antes de demo/prod.

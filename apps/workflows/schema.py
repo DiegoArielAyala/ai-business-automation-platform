@@ -11,7 +11,17 @@ never rewritten (see ADR 0004).
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from apps.core.url_validation import UnsafeURLError, validate_outbound_url
 
 SCHEMA_VERSION = 1
 MAX_STEPS = 25
@@ -45,6 +55,14 @@ class HttpStep(_StepBase):
     headers: dict[str, str] = Field(default_factory=dict)
     body_template: str = Field(default="", max_length=8000)
 
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value):
+        try:
+            return HttpUrl(validate_outbound_url(str(value), resolve_dns=False))
+        except UnsafeURLError as exc:
+            raise ValueError(str(exc)) from exc
+
 
 class SlackStep(_StepBase):
     """Post a message through a Slack incoming webhook."""
@@ -52,6 +70,14 @@ class SlackStep(_StepBase):
     type: Literal["slack"] = "slack"
     webhook_url: HttpUrl
     message_template: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("webhook_url")
+    @classmethod
+    def validate_webhook_url(cls, value):
+        try:
+            return HttpUrl(validate_outbound_url(str(value), resolve_dns=False))
+        except UnsafeURLError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 StepDefinition = Annotated[AiStep | HttpStep | SlackStep, Field(discriminator="type")]

@@ -1,9 +1,20 @@
+import json
+from datetime import timedelta
+
 import pytest
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
-from apps.accounts.tests.factories import OrganizationFactory
+from apps.accounts.tests.factories import OrganizationFactory, UserFactory
 from apps.executions.models import WorkflowRun
-from apps.executions.services import get_run, list_runs, start_run
+from apps.executions.services import (
+    MANUAL_RUNS_PER_MINUTE,
+    MAX_MANUAL_INPUT_BYTES,
+    get_run,
+    list_runs,
+    start_run,
+    validate_manual_run_input,
+)
 from apps.workflows.services import create_workflow_version
 from apps.workflows.tests.factories import WorkflowFactory, sample_definition
 
@@ -145,3 +156,174 @@ def test_list_runs_filters_by_organization_and_workflow():
     assert set(all_runs) == {first_run, second_run}
     assert foreign_run not in all_runs
     assert filtered_runs == [first_run]
+
+
+def test_validate_manual_run_input_accepts_object_and_rejects_invalid_shapes():
+    assert validate_manual_run_input("") == {}
+    assert validate_manual_run_input('{"name": "Ada"}') == {"name": "Ada"}
+
+    for raw in ["[]", '"text"', "1", "true", "null"]:
+        with pytest.raises(ValidationError):
+            validate_manual_run_input(raw)
+
+    with pytest.raises(ValidationError):
+        validate_manual_run_input("{")
+
+
+def test_validate_manual_run_input_enforces_max_size():
+    oversized = json.dumps({"data": "x" * (MAX_MANUAL_INPUT_BYTES + 10)})
+    with pytest.raises(ValidationError):
+        validate_manual_run_input(oversized)
+
+
+def test_start_run_rejects_inactive_workflow():
+    organization = OrganizationFactory()
+    workflow = WorkflowFactory(organization=organization, is_active=False)
+    create_workflow_version(
+        organization=organization,
+        workflow_id=workflow.id,
+        definition=sample_definition(),
+    )
+
+    with pytest.raises(ValidationError):
+        start_run(organization=organization, workflow_id=workflow.id)
+
+    assert WorkflowRun.objects.count() == 0
+
+
+def test_start_run_stores_created_by():
+    organization = OrganizationFactory()
+    user = UserFactory()
+    workflow = WorkflowFactory(organization=organization)
+    create_workflow_version(
+        organization=organization,
+        workflow_id=workflow.id,
+        definition=sample_definition(),
+    )
+
+    run = start_run(organization=organization, workflow_id=workflow.id, created_by=user)
+
+    assert run.created_by == user
+
+
+def test_manual_rate_limit_is_per_workflow():
+    organization = OrganizationFactory()
+    workflow = WorkflowFactory(organization=organization)
+    other = WorkflowFactory(organization=organization)
+    for wf in (workflow, other):
+        create_workflow_version(
+            organization=organization, workflow_id=wf.id, definition=sample_definition()
+        )
+
+    for _ in range(MANUAL_RUNS_PER_MINUTE):
+        start_run(organization=organization, workflow_id=workflow.id)
+
+    with pytest.raises(ValidationError):
+        start_run(organization=organization, workflow_id=workflow.id)
+
+    # other workflow in same org is unaffected
+    run = start_run(organization=organization, workflow_id=other.id)
+    assert run is not None
+
+
+def test_manual_rate_limit_ignores_old_runs():
+    organization = OrganizationFactory()
+    workflow = WorkflowFactory(organization=organization)
+    create_workflow_version(
+        organization=organization, workflow_id=workflow.id, definition=sample_definition()
+    )
+
+    for _ in range(MANUAL_RUNS_PER_MINUTE):
+        run = start_run(organization=organization, workflow_id=workflow.id)
+    WorkflowRun.objects.filter(pk=run.pk).update(created_at=timezone.now() - timedelta(minutes=2))
+
+    run = start_run(organization=organization, workflow_id=workflow.id)
+    assert run is not None
+
+
+def test_org_wide_rate_limit_applies_across_workflows(settings):
+    organization = OrganizationFactory()
+    first = WorkflowFactory(organization=organization)
+    second = WorkflowFactory(organization=organization)
+    for wf in (first, second):
+        create_workflow_version(
+            organization=organization, workflow_id=wf.id, definition=sample_definition()
+        )
+    settings.ORG_RUNS_PER_MINUTE = 2
+
+    start_run(organization=organization, workflow_id=first.id)
+    start_run(organization=organization, workflow_id=second.id)
+
+    with pytest.raises(ValidationError) as exc:
+        start_run(organization=organization, workflow_id=first.id)
+    assert "organization" in str(exc.value)
+    assert WorkflowRun.objects.filter(organization=organization).count() == 2
+
+
+def test_org_wide_rate_limit_does_not_leak_across_organizations(settings):
+    settings.ORG_RUNS_PER_MINUTE = 1
+    org_a = OrganizationFactory()
+    org_b = OrganizationFactory()
+    runs = []
+    for org in (org_a, org_b):
+        workflow = WorkflowFactory(organization=org)
+        create_workflow_version(
+            organization=org, workflow_id=workflow.id, definition=sample_definition()
+        )
+        runs.append(start_run(organization=org, workflow_id=workflow.id))
+
+    assert all(run is not None for run in runs)
+
+
+def test_system_rate_limit_caps_runs_across_organizations(settings):
+    settings.ORG_RUNS_PER_MINUTE = 1000
+    settings.SYSTEM_RUNS_PER_MINUTE = 2
+    runs = []
+    for _ in range(2):
+        organization = OrganizationFactory()
+        workflow = WorkflowFactory(organization=organization)
+        create_workflow_version(
+            organization=organization, workflow_id=workflow.id, definition=sample_definition()
+        )
+        runs.append(start_run(organization=organization, workflow_id=workflow.id))
+
+    assert all(run is not None for run in runs)
+
+    organization = OrganizationFactory()
+    workflow = WorkflowFactory(organization=organization)
+    create_workflow_version(
+        organization=organization, workflow_id=workflow.id, definition=sample_definition()
+    )
+    with pytest.raises(ValidationError) as exc:
+        start_run(organization=organization, workflow_id=workflow.id)
+
+    assert "whole system" in str(exc.value)
+    assert WorkflowRun.objects.count() == 2
+
+
+def test_system_rate_limit_can_be_disabled(settings):
+    settings.SYSTEM_RUNS_PER_MINUTE = 0
+    organization = OrganizationFactory()
+    workflow = WorkflowFactory(organization=organization)
+    create_workflow_version(
+        organization=organization, workflow_id=workflow.id, definition=sample_definition()
+    )
+
+    run = start_run(organization=organization, workflow_id=workflow.id)
+
+    assert run is not None
+
+
+def test_system_rate_limit_ignores_old_runs(settings):
+    settings.SYSTEM_RUNS_PER_MINUTE = 1
+    organization = OrganizationFactory()
+    workflow = WorkflowFactory(organization=organization)
+    create_workflow_version(
+        organization=organization, workflow_id=workflow.id, definition=sample_definition()
+    )
+    run = start_run(organization=organization, workflow_id=workflow.id)
+    WorkflowRun.objects.filter(pk=run.pk).update(created_at=timezone.now() - timedelta(minutes=2))
+
+    second = start_run(organization=organization, workflow_id=workflow.id)
+
+    assert second is not None

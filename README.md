@@ -117,7 +117,18 @@ A small worker process runs in the same codebase; there is no Redis or Celery in
 - HTTP requests include `Idempotency-Key: step-run-<id>` if the workflow did not set one. Receivers should deduplicate on it.
 - Outbound requests time out after 10 seconds. The response status and a truncated body are stored on the step.
 
-Known limitations: there is no heartbeat thread yet, so a step that legitimately runs longer than `WORKER_LEASE_SECONDS` can be reclaimed and executed twice. Keep the lease above the slowest step. Delivery is at-least-once: a crash after the external call but before the step is marked `SUCCEEDED` can resend it. HTTP URLs and Slack webhooks are user-controlled and can reach internal addresses; production needs egress filtering or an allowlist.
+Known limitations: there is no heartbeat thread yet, so a step that legitimately runs longer than `WORKER_LEASE_SECONDS` can be reclaimed and executed twice. Keep the lease above the slowest step. Delivery is at-least-once: a crash after the external call but before the step is marked `SUCCEEDED` can resend it.
+
+### Outbound URL policy (SSRF)
+
+Every HTTP/Slack URL is validated twice: when the workflow version is saved and again right before the request is sent (see ADR 0008).
+
+- Only `http`/`https`, no embedded credentials, redirects are not followed.
+- `localhost`, `*.local`, `metadata*` hostnames and link-local/metadata IPs are always blocked.
+- Private/loopback/reserved addresses are blocked by default; `OUTBOUND_ALLOW_PRIVATE_NETWORKS=True` re-enables them for local development only (metadata stays blocked).
+- `OUTBOUND_ALLOWED_HOSTS` is an allowlist of public hosts (exact host or subdomain). When non-empty, any other host is rejected.
+- Production settings force `OUTBOUND_REQUIRE_ALLOWLIST=True`: with an empty allowlist every delivery is denied (fail closed). Configure `OUTBOUND_ALLOWED_HOSTS=hooks.slack.com,...` before demo/prod.
+- Residual risk: DNS rebinding (TOCTOU between validation and connection) is mitigated by re-resolving at delivery but not fully eliminated.
 
 ## AI provider
 

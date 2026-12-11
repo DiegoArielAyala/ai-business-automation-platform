@@ -34,6 +34,13 @@ class WorkflowRun(TenantModel):
     input = models.JSONField(default=dict, blank=True)
     output = models.JSONField(default=dict, blank=True)
     error = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="workflow_runs",
+    )
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
 
@@ -102,3 +109,40 @@ class StepRun(TenantModel):
         if self.run_id and self.run.organization_id != self.organization_id:
             raise ValidationError("The step run and its run must belong to the same organization.")
         super().save(*args, **kwargs)
+
+
+class AIUsageRecord(TenantModel):
+    """Tracks AI usage for quota enforcement and audit."""
+
+    class Status(models.TextChoices):
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+        BLOCKED = "blocked", "Blocked"
+
+    run = models.ForeignKey(WorkflowRun, on_delete=models.CASCADE, related_name="ai_usage_records")
+    step_run = models.ForeignKey(
+        StepRun,
+        on_delete=models.CASCADE,
+        related_name="ai_usage_records",
+        null=True,
+        blank=True,
+    )
+    provider = models.CharField(max_length=50)
+    model = models.CharField(max_length=100, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices)
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    total_tokens = models.PositiveIntegerField(default=0)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["organization", "created_at"], name="aiusage_org_created_idx"),
+            models.Index(
+                fields=["organization", "status", "created_at"], name="aiusage_org_status_idx"
+            ),
+        ]
+
+    def __str__(self):
+        return f"AI usage {self.pk} ({self.status})"

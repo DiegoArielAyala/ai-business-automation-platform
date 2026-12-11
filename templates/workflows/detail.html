@@ -9,7 +9,10 @@
       <p class="mt-2 text-sm text-slate-500">{{ workflow.description }}</p>
     {% endif %}
   </div>
-  <a href="{% url 'workflows:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+  <div class="flex items-center gap-3">
+    <a href="{% url 'executions:list' %}?workflow_id={{ workflow.id }}" class="text-sm text-slate-500 transition hover:text-slate-900">Executions</a>
+    <a href="{% url 'workflows:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+  </div>
 </div>
 
 {% if version %}
@@ -38,12 +41,41 @@
       </dl>
     </div>
 
-    <div class="card lg:col-span-2">
-      <div class="flex items-center justify-between gap-4">
-        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Definition</p>
-        <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Immutable</span>
+    <div class="space-y-6 lg:col-span-2">
+      <div class="card">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Run now</p>
+            <p class="mt-2 text-sm text-slate-500">Create a manual execution. The worker will process it asynchronously.</p>
+          </div>
+          {% if not workflow.is_active %}
+            <span class="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700">Inactive</span>
+          {% endif %}
+        </div>
+        {% if workflow.is_active %}
+          <form method="post" action="{% url 'workflows:run' workflow.id %}" class="mt-4 space-y-4">
+            {% csrf_token %}
+            {{ run_form.non_field_errors }}
+            <div>
+              <label for="{{ run_form.input_json.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">{{ run_form.input_json.label }}</label>
+              {{ run_form.input_json }}
+              {{ run_form.input_json.errors }}
+              <p class="mt-1.5 text-xs text-slate-500">{{ run_form.input_json.help_text }}</p>
+            </div>
+            <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700">Run workflow</button>
+          </form>
+        {% else %}
+          <p class="mt-4 text-sm text-slate-500">This workflow is inactive and cannot be executed manually.</p>
+        {% endif %}
       </div>
-      <pre class="mt-4 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-slate-100">{{ version.definition|pprint }}</pre>
+
+      <div class="card">
+        <div class="flex items-center justify-between gap-4">
+          <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Definition</p>
+          <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Immutable</span>
+        </div>
+        <pre class="mt-4 overflow-x-auto rounded-xl bg-slate-950 p-4 text-xs leading-relaxed text-slate-100">{{ version.definition|pprint }}</pre>
+      </div>
     </div>
   </div>
 {% else %}

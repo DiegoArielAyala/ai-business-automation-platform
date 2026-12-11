@@ -1,0 +1,81 @@
+import pytest
+from django.urls import reverse
+
+from apps.accounts.tests.factories import MembershipFactory
+from apps.executions.services import start_run
+from apps.workflows.services import create_workflow_version
+from apps.workflows.tests.factories import WorkflowFactory, sample_definition
+
+pytestmark = pytest.mark.django_db
+
+
+def _make_workflow(organization, *, active=True):
+    workflow = WorkflowFactory(organization=organization, is_active=active)
+    create_workflow_version(
+        organization=organization,
+        workflow_id=workflow.id,
+        definition=sample_definition(),
+    )
+    return workflow
+
+
+def test_run_list_requires_authentication(client):
+    response = client.get(reverse("executions:list"))
+    assert response.status_code == 302
+    assert response.url.startswith("/accounts/login/")
+
+
+def test_run_list_shows_only_active_organization_runs(client):
+    own = MembershipFactory()
+    foreign = MembershipFactory()
+    own_workflow = _make_workflow(own.organization)
+    foreign_workflow = _make_workflow(foreign.organization)
+    own_run = start_run(organization=own.organization, workflow_id=own_workflow.id)
+    foreign_run = start_run(organization=foreign.organization, workflow_id=foreign_workflow.id)
+    client.force_login(own.user)
+
+    response = client.get(reverse("executions:list"))
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert f">Run {own_run.id}<" in content or f"Run {own_run.id}" in content
+    assert f"Run {foreign_run.id}" not in content
+
+
+def test_run_detail_requires_authentication(client):
+    response = client.get(reverse("executions:detail", args=[1]))
+    assert response.status_code == 302
+    assert response.url.startswith("/accounts/login/")
+
+
+def test_run_detail_is_scoped_to_active_organization(client):
+    own = MembershipFactory()
+    foreign = MembershipFactory()
+    foreign_workflow = _make_workflow(foreign.organization)
+    foreign_run = start_run(organization=foreign.organization, workflow_id=foreign_workflow.id)
+    client.force_login(own.user)
+
+    response = client.get(reverse("executions:detail", args=[foreign_run.id]))
+
+    assert response.status_code == 404
+
+
+def test_run_detail_shows_steps_and_status(client):
+    membership = MembershipFactory()
+    workflow = _make_workflow(membership.organization)
+    run = start_run(
+        organization=membership.organization,
+        workflow_id=workflow.id,
+        input_data={"email": "lead@example.com"},
+        created_by=membership.user,
+    )
+    client.force_login(membership.user)
+
+    response = client.get(reverse("executions:detail", args=[run.id]))
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert str(run.id) in content
+    assert workflow.name in content
+    assert "Classify lead" in content
+    assert "pending" in content.lower()

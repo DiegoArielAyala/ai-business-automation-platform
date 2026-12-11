@@ -1,4 +1,5 @@
 import pytest
+from django.test import override_settings
 from pydantic import ValidationError
 
 from apps.workflows.schema import MAX_STEPS, validate_workflow_definition
@@ -94,6 +95,21 @@ def test_http_step_requires_a_valid_url():
         validate_workflow_definition(
             {"steps": [{"type": "http", "name": "Send", "url": "not-a-url"}]}
         )
+
+
+def test_http_step_rejects_private_url():
+    with pytest.raises(ValidationError):
+        validate_workflow_definition(
+            {"steps": [{"type": "http", "name": "Send", "url": "http://127.0.0.1:9000/hook"}]}
+        )
+
+
+def test_http_step_rejects_url_outside_the_allowlist():
+    with override_settings(OUTBOUND_ALLOWED_HOSTS=["hooks.slack.com"]):
+        with pytest.raises(ValidationError):
+            validate_workflow_definition(
+                {"steps": [{"type": "http", "name": "Send", "url": "https://example.com/hook"}]}
+            )
 
 
 def test_slack_step_requires_a_message():

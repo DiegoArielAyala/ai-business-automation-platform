@@ -12,10 +12,12 @@ from typing import Protocol
 from urllib import error
 from urllib import request as urllib_request
 
+from apps.core.url_validation import UnsafeURLError, validate_outbound_url
 from apps.workflows.schema import StepType
 
 DELIVERY_TIMEOUT_SECONDS = 10
 MAX_RESPONSE_BODY = 2000
+MAX_REDIRECTS = 0
 
 
 class DeliveryError(Exception):
@@ -43,10 +45,22 @@ class HttpClient(Protocol):
         raise NotImplementedError
 
 
+class _NoRedirectHandler(urllib_request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class UrllibHttpClient:
     """Minimal production client built on the Python standard library."""
 
+    def __init__(self):
+        self._opener = urllib_request.build_opener(_NoRedirectHandler())
+
     def send(self, request: OutboundRequest) -> OutboundResponse:
+        try:
+            validate_outbound_url(request.url)
+        except UnsafeURLError as exc:
+            raise DeliveryError(str(exc)) from exc
         data = request.body.encode("utf-8") if request.body is not None else None
         outbound = urllib_request.Request(
             request.url,
@@ -55,12 +69,16 @@ class UrllibHttpClient:
             method=request.method,
         )
         try:
-            with urllib_request.urlopen(outbound, timeout=request.timeout) as response:
+            with self._opener.open(outbound, timeout=request.timeout) as response:
                 return OutboundResponse(
                     status_code=response.status,
                     body=response.read(MAX_RESPONSE_BODY).decode("utf-8", "replace"),
                 )
         except error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                raise DeliveryError(
+                    f"Request to {request.url} was redirected, which is not allowed."
+                ) from exc
             return OutboundResponse(
                 status_code=exc.code,
                 body=exc.read(MAX_RESPONSE_BODY).decode("utf-8", "replace"),
