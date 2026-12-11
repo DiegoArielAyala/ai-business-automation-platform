@@ -147,6 +147,16 @@ The execution code depends on a small provider interface, not on a vendor SDK.
 - The provider is selected with `AI_PROVIDER` (`fake` by default).
 - No local model runtime is required.
 
+### AI consumption controls
+
+Every AI call passes through preflight checks before the provider is contacted, and each call is recorded in `AIUsageRecord` (organization, run, provider, model, tokens, status):
+
+- Input size (`AI_MAX_INPUT_CHARS`) and output size (`AI_MAX_OUTPUT_TOKENS`, `AI_MAX_OUTPUT_CHARS` for the stored response).
+- Daily quotas per organization (`AI_ORG_DAILY_RUN_LIMIT`, `AI_ORG_DAILY_TOKEN_LIMIT`) and globally (`AI_GLOBAL_DAILY_TOKEN_LIMIT`).
+- Concurrency per organization (`AI_ORG_CONCURRENCY_LIMIT`).
+- Wall-clock timeout per call (`AI_TIMEOUT_SECONDS`, default 20): the worker stops waiting and fails the step; providers should also honor `AIRequest.timeout_seconds` in their own network call.
+- Over-quota or oversized requests are rejected with a `BLOCKED`/`FAILED` usage record; real providers stay disabled unless `AI_PROVIDER` says otherwise.
+
 ## Project layout
 
 ```

@@ -154,23 +154,23 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 
 **Evidencia:** commits `d67a86e`, `4209abd`, `737f48f`, `1e28db0`, `e6bd5d5` + cierre de límites de almacenamiento/higiene de logs (post-`e6bd5d5`).
 
-### Fase 4 — IA + conectores + trigger real ⏳
+### Fase 4 — IA + conectores + trigger real 🚧
 
 **Objetivo:** cerrar el flujo end-to-end de lead triage.
 
-- [ ] Diseñar/implementar controles de consumo IA antes de habilitar Gemini (tokens, cuotas org/usuario, límite global, concurrencia, timeout).
-- [ ] Implementar `AIUsageRecord` (u equivalente) y validaciones previas a la llamada al proveedor.
-- [ ] Spike/evaluación de Gemini detrás de `AIProvider` (sin acoplar dominio al SDK).
-- [ ] Configuración segura de credenciales/secrets por entorno; proveedor real apagado por defecto.
-- [ ] Webhook autenticado (token por workflow/trigger), validación de payload y auditoría mínima.
-- [ ] Flujo E2E: webhook/manual → run → AI → Slack/HTTP → historial visible.
-- [ ] Pruebas de integración con adaptadores falsos y pruebas de límites/cuotas.
+- [x] Diseñar/implementar controles de consumo IA antes de habilitar Gemini (tokens, cuotas org/usuario, límite global, concurrencia, timeout).
+- [x] Implementar `AIUsageRecord` (u equivalente) y validaciones previas a la llamada al proveedor.
+- [ ] Spike/evaluación de Gemini detrás de `AIProvider` (sin acoplar dominio al SDK). *Pendiente de API key y aprobación de dependencia `google-genai`.*
+- [x] Configuración segura de credenciales/secrets por entorno; proveedor real apagado por defecto.
+- [x] Webhook autenticado (token por workflow/trigger), validación de payload y auditoría mínima.
+- [x] Flujo E2E: webhook/manual → run → AI → Slack/HTTP → historial visible.
+- [x] Pruebas de integración con adaptadores falsos y pruebas de límites/cuotas.
 
 **Criterios de aceptación**
 - [ ] Gemini (si se habilita) solo funciona detrás de `AIProvider` y con configuración explícita.
-- [ ] Ninguna llamada real a IA se ejecuta si falta cuota, excede límites de entrada/salida o supera concurrencia permitida.
-- [ ] El uso de IA queda registrado con organización, workflow/run, proveedor/modelo y métricas disponibles.
-- [ ] El flujo E2E completo pasa en test/CI usando `FakeAIProvider` y entregas fake.
+- [x] Ninguna llamada real a IA se ejecuta si falta cuota, excede límites de entrada/salida o supera concurrencia permitida.
+- [x] El uso de IA queda registrado con organización, workflow/run, proveedor/modelo y métricas disponibles.
+- [x] El flujo E2E completo pasa en test/CI usando `FakeAIProvider` y entregas fake.
 - [ ] Existe un smoke test manual/documentado para proveedor real con datos sintéticos y límites bajos.
 - [ ] Los errores de proveedor/cuota son visibles y seguros (sin filtrar secretos).
 

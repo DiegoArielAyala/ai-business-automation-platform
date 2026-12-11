@@ -2,6 +2,8 @@ import json
 import logging
 import os
 import socket
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import timedelta
 from uuid import uuid4
 
@@ -412,6 +414,26 @@ def _reserve_ai_usage(step, provider, request: AIRequest, now):
     return total_estimate
 
 
+def _run_provider_with_timeout(provider, request: AIRequest):
+    """Run one provider call bounded by ``request.timeout_seconds``.
+
+    A hung provider must not block the worker forever. The call runs in a
+    short-lived helper thread; on timeout we stop waiting and fail the step.
+    The thread is abandoned (Python cannot kill it), so providers should also
+    honor ``timeout_seconds`` in their own network call — this is the backstop.
+    """
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-call")
+    try:
+        future = executor.submit(provider.run, request)
+        return future.result(timeout=request.timeout_seconds)
+    except FutureTimeoutError as exc:
+        raise AIProviderError(
+            f"AI call timed out after {request.timeout_seconds:g} seconds."
+        ) from exc
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
 def _execute_ai_step(step, provider, now=None):
     now = now or timezone.now()
     definition = step.run.workflow_version.definition
@@ -420,10 +442,11 @@ def _execute_ai_step(step, provider, now=None):
         prompt=step_definition["prompt"],
         input=step.run.input,
         max_output_tokens=min(int(settings.AI_MAX_OUTPUT_TOKENS), 8000),
+        timeout_seconds=min(max(float(settings.AI_TIMEOUT_SECONDS), 0.1), 300.0),
     )
     estimate = _reserve_ai_usage(step, provider, request, now)
     try:
-        response = provider.run(request)
+        response = _run_provider_with_timeout(provider, request)
     except Exception as exc:
         AIUsageRecord.objects.create(
             organization=step.organization,

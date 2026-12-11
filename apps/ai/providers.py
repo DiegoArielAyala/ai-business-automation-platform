@@ -21,6 +21,10 @@ class AIRequest(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     max_output_tokens: int = Field(default=500, ge=1, le=8000)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    # Providers must honor this for their network call; the execution layer
+    # additionally enforces it as a watchdog so a hung provider cannot block
+    # the worker forever.
+    timeout_seconds: float = Field(default=20.0, gt=0.0, le=300.0)
 
 
 class AIResponse(BaseModel):

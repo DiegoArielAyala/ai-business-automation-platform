@@ -99,6 +99,8 @@ AI_GLOBAL_DAILY_TOKEN_LIMIT = env.int("AI_GLOBAL_DAILY_TOKEN_LIMIT", default=200
 AI_ORG_CONCURRENCY_LIMIT = env.int("AI_ORG_CONCURRENCY_LIMIT", default=2)
 # Hard cap on the serialized AI response stored per step (bytes of JSON text).
 AI_MAX_OUTPUT_CHARS = env.int("AI_MAX_OUTPUT_CHARS", default=16000)
+# Wall-clock limit for one provider call; the worker watchdog enforces it.
+AI_TIMEOUT_SECONDS = env.float("AI_TIMEOUT_SECONDS", default=20.0)
 
 # Run creation rate limits (best-effort, enforced atomically per workflow lock).
 MANUAL_RUNS_PER_MINUTE = env.int("MANUAL_RUNS_PER_MINUTE", default=10)
