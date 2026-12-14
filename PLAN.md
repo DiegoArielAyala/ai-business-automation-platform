@@ -185,6 +185,7 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - **Smoke:** `manage.py ai_smoke [--model] [--max-output-tokens ≤500] [--timeout ≤60]` — una sola llamada real con lead sintético, imprime output/tokens/latencia, sale ≠0 si falla, nunca imprime la key. Documentado en README.
 - **Evidencia real:** `ai_smoke` ejecutado contra `gemini-3.5-flash-lite` → `{"category": "warm", ...}`, 112 input / 25 output tokens, ~2 s.
 - **Tests nuevos:** `apps/ai/tests/test_gemini_provider.py` (23) y `apps/ai/tests/test_ai_smoke_command.py` (5), todos con cliente stub (sin red, sin consumo de cuota).
+- **Evidencia:** commit `9e954cf`.
 
 **Deuda conocida:** el ADR 0006 menciona “reparación con prompt” (implementada, ver arriba) y “coste estimado por llamada”; el costo estimado sigue sin calcularse (solo se guardan tokens reales).
 
@@ -244,6 +245,7 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - **Protecciones:** intervalo mínimo 5 min; tope de 10 schedules por tick; claim con `select_for_update(skip_locked)` re-verificado tras el lock y orden canónico de locks org → workflow → schedule (sin ciclos con `set_schedule`/`start_run`); runs `schedule` incluidos en los topes org y system (`ORG_RUNS_PER_MINUTE`, `SYSTEM_RUNS_PER_MINUTE`) — test incluido; si el tope salta, el schedule retrocede 60 s (`SCHEDULE_BACKOFF_SECONDS`) en vez de romper el worker; workflow inactivo ⇒ schedule deshabilitado; aislamiento por organización en el endpoint; los runs programados pasan por las cuotas/concurrencía/límites de tokens IA existentes.
 - **Tests:** `apps/workflows/tests/test_schedules.py` (10) y `apps/executions/tests/test_scheduler.py` (9), con `FakeAIProvider`.
 - **Rollout:** migraciones `workflows.0003` + `executions.0007` (choices); sin cambios para organizaciones sin schedules; ningún proveedor real involucrado.
+- **Evidencia:** commits `f22c2f1` (reintentos manuales) y `9e9fc71` (schedules).
 
 **Pendiente de alcance antes de implementar:** ramificaciones/condiciones, canvas, API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
 
