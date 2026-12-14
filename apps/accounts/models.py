@@ -104,3 +104,29 @@ class Membership(TimeStampedModel):
 
     def __str__(self):
         return f"{self.user_id}:{self.organization_id} ({self.role})"
+
+
+class AuthAttempt(TimeStampedModel):
+    """One failed auth attempt, logged for rate limiting (login/signup abuse).
+
+    Not tenant-owned: attempts are keyed by client IP and/or email before any
+    organization context exists. Rows are pruned opportunistically by
+    ``purge_auth_attempts`` and by the recording helpers.
+    """
+
+    class Kind(models.TextChoices):
+        LOGIN = "login", "Login"
+        SIGNUP = "signup", "Signup"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    # "ip" or "ip|email" for login; "ip" for signup.
+    key = models.CharField(max_length=320)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["kind", "key", "created_at"], name="authattempt_kind_key_idx"),
+        ]
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.kind}:{self.key}"

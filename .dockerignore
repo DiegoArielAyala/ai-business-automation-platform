@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.env
+*.pyc
+__pycache__
+bin/tailwindcss
+docs/learning
+*.egg-info
+.pytest_cache
+.ruff_cache
+staticfiles

@@ -4,6 +4,8 @@ from pathlib import Path
 
 import environ
 
+from config.logging import build_logging_config
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 env = environ.Env(
@@ -109,6 +111,10 @@ ORG_RUNS_PER_MINUTE = env.int("ORG_RUNS_PER_MINUTE", default=30)
 # System-wide hard cap across all organizations (0 disables it).
 SYSTEM_RUNS_PER_MINUTE = env.int("SYSTEM_RUNS_PER_MINUTE", default=120)
 
+# Retention: runs (and their steps/usage records) older than this are purged by
+# the ``purge_old_runs`` command. 0 disables purging.
+RUN_RETENTION_DAYS = env.int("RUN_RETENTION_DAYS", default=30)
+
 # Worker. A lease must outlive the slowest step; otherwise a live worker can be
 # mistaken for a dead one and the step can be executed twice.
 WORKER_LEASE_SECONDS = env.int("WORKER_LEASE_SECONDS", default=300)
@@ -123,6 +129,13 @@ OUTBOUND_ALLOWED_HOSTS = env.list("OUTBOUND_ALLOWED_HOSTS", default=[])
 OUTBOUND_REQUIRE_ALLOWLIST = env.bool("OUTBOUND_REQUIRE_ALLOWLIST", default=False)
 OUTBOUND_ALLOW_PRIVATE_NETWORKS = env.bool("OUTBOUND_ALLOW_PRIVATE_NETWORKS", default=False)
 
+# Auth abuse protection (DB-backed; see apps/accounts/ratelimit.py).
+AUTH_LOGIN_MAX_ATTEMPTS = env.int("AUTH_LOGIN_MAX_ATTEMPTS", default=5)
+AUTH_SIGNUP_MAX_ATTEMPTS = env.int("AUTH_SIGNUP_MAX_ATTEMPTS", default=10)
+AUTH_RATE_LIMIT_WINDOW_SECONDS = env.int("AUTH_RATE_LIMIT_WINDOW_SECONDS", default=900)
+# Only enable behind a trusted reverse proxy that sets X-Forwarded-For.
+TRUST_X_FORWARDED_FOR = env.bool("TRUST_X_FORWARDED_FOR", default=False)
+
 LOGIN_REDIRECT_URL = "core:dashboard"
 LOGOUT_REDIRECT_URL = "accounts:login"
 LOGIN_URL = "accounts:login"
@@ -131,3 +144,8 @@ SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
+
+# Logging: plain text locally, one JSON object per line in production/demo.
+# LOG_FORMAT is normally set by local.py/production.py; LOG_LEVEL tunes noise.
+LOG_LEVEL = env("LOG_LEVEL", default="INFO")
+LOGGING = build_logging_config(json_output=False, level=LOG_LEVEL)

@@ -1,0 +1,4 @@
+# Demo domain: HTTP -> HTTPS, TLS via Let's Encrypt (automatic in Caddy).
+{$DEMO_DOMAIN} {
+	reverse_proxy web:8000
+}

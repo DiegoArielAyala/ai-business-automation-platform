@@ -2,7 +2,7 @@
 
 A SaaS platform to automate business processes with integrations, workflows, and AI.
 
-> Status: Phase 3 in progress (execution worker). The first vertical will be lead triage. The application is not deployed and is not production-ready.
+> Status: Phases 1-5 complete in code (foundation, workflows, execution engine, AI controls, hardening/deploy). Not deployed yet. The first vertical will be lead triage. Gemini integration (phase 4 spike) is pending an API key.
 
 ## What it does (V1)
 
@@ -22,7 +22,10 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Execution records pinned to the exact workflow version, with one row per step.
 - PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, leases with crash recovery, fencing tokens, AI execution, Slack/HTTP delivery, and exponential-backoff retries.
 - Provider-agnostic AI layer with a deterministic `FakeAIProvider`; Gemini is planned behind the same interface.
-- Health endpoint at `/health/`.
+- Health endpoint at `/health/`, structured JSON logs in production.
+- Data retention (`purge_old_runs`) and auth rate limiting (login/signup).
+- Post-deploy smoke test (`manage.py smoke_test`) with synthetic data.
+- Portable Docker deploy (web + worker + Postgres + Caddy/TLS); runbook in `docs/deploy.md`.
 - Minimal responsive UI with Tailwind CSS.
 - Test suite and GitHub Actions CI.
 
@@ -175,7 +178,16 @@ static/          Generated CSS
 
 ## Architecture decisions
 
-See [docs/adr](docs/adr/). Start with ADR 0003 for tenancy and ADR 0004 for workflow versioning.
+See [docs/adr](docs/adr/). Start with ADR 0003 for tenancy and ADR 0004 for workflow versioning. ADR 0009 documents the deployment target (Oracle Cloud Always Free, portable to Render).
+
+## Operations
+
+Deployment, migration/rollback, retention cron, logs, and the post-deploy smoke test are documented in [docs/deploy.md](docs/deploy.md).
+
+```bash
+python manage.py smoke_test     # synthetic E2E check, always cleans up
+python manage.py purge_old_runs # retention (RUN_RETENTION_DAYS, default 30)
+```
 
 ## Cost
 

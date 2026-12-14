@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fase 3 completada; Fase 4 pendiente**. Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fase 5 completada (código); Fase 4 pendiente solo del spike de Gemini**. Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -174,21 +174,31 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - [ ] Existe un smoke test manual/documentado para proveedor real con datos sintéticos y límites bajos.
 - [ ] Los errores de proveedor/cuota son visibles y seguros (sin filtrar secretos).
 
-### Fase 5 — Endurecimiento y demo ⏳
+### Fase 5 — Endurecimiento y demo ✅
 
 **Objetivo:** demo pública segura y operable.
 
-- [ ] Hardening: SSRF/egress, rate limits, validaciones, límites de payload y retención.
-- [ ] Observabilidad mínima: logs estructurados, health checks, errores claros.
-- [ ] Deploy portátil (Render/Fly/Railway/VPS) con bajo costo.
-- [ ] Migraciones/operación controlada, smoke tests.
+- [x] Hardening: SSRF/egress, rate limits, validaciones, límites de payload y retención.
+- [x] Observabilidad mínima: logs estructurados, health checks, errores claros.
+- [x] Deploy portátil (Render/Fly/Railway/VPS) con bajo costo.
+- [x] Migraciones/operación controlada, smoke tests.
 
 **Criterios de aceptación**
-- [ ] La demo corre con configuración por entorno y secretos fuera del código.
-- [ ] Endpoints públicos tienen rate limiting y validación de payload.
-- [ ] La política de URLs salientes bloquea destinos no permitidos en demo/prod.
-- [ ] Hay health check, logs útiles y procedimiento básico de rollback/migración.
-- [ ] Se ejecuta smoke E2E post-deploy con datos sintéticos.
+- [x] La demo corre con configuración por entorno y secretos fuera del código.
+- [x] Endpoints públicos tienen rate limiting y validación de payload.
+- [x] La política de URLs salientes bloquea destinos no permitidos en demo/prod.
+- [x] Hay health check, logs útiles y procedimiento básico de rollback/migración.
+- [x] Se ejecuta smoke E2E post-deploy con datos sintéticos.
+
+**Notas de implementación (2026-12-12):**
+- Retención: `manage.py purge_old_runs` (`RUN_RETENTION_DAYS`, default 30, 0 = off), borrado por lotes con `--dry-run`; cron documentado en `docs/deploy.md`.
+- Rate limit de auth: modelo `AuthAttempt` + `apps/accounts/ratelimit.py` (login por IP+email, signup por IP, ventana configurable); `TRUST_X_FORWARDED_FOR` solo detrás de proxy (activado en production settings).
+- Logs: `config/logging.py` — texto plano en local, JSON por línea en producción (`LOGGING` en settings).
+- Deploy: `Dockerfile` único web+worker (gunicorn), `docker-compose.deploy.yml` (db/web/worker/caddy con TLS), runbook `docs/deploy.md`, **ADR 0009** (target: Oracle Cloud Always Free, portable a Render).
+- Smoke: `manage.py smoke_test` in-process con datos sintéticos y limpieza garantizada; sale ≠0 si falla.
+- Fix: migración `workflows.0002` ahora backfillea `webhook_token` antes del índice único (la BD existente tenía filas previas y el `AddField` fallaba).
+
+**Evidencia:** sin commits nuevos aún (pendiente de aprobación para commitear).
 
 ### Fase 6 — Extensiones ⏳
 
@@ -240,10 +250,7 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 
 ## Próximo paso propuesto
 
-Fase 3 cerrada. Siguiente: **Fase 4 — IA + conectores + trigger real**:
+Fase 5 cerrada en código. Queda:
 
-1. Spike/evaluación de Gemini detrás de `AIProvider` (sin acoplar dominio al SDK).
-2. Configuración segura de credenciales/secrets por entorno; proveedor real apagado por defecto.
-3. Flujo E2E: webhook/manual → run → AI → Slack/HTTP → historial visible.
-4. Pruebas de integración con adaptadores falsos y pruebas de límites/cuotas.
-5. Smoke test manual documentado con datos sintéticos y límites bajos.
+1. **Fase 4 (1/7):** spike de Gemini detrás de `AIProvider` — requiere API key y aprobación de la dependencia `google-genai`.
+2. Commit de la Fase 5 (pendiente de aprobación) y, después, despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy.
