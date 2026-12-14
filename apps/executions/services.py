@@ -30,6 +30,9 @@ MAX_MANUAL_INPUT_BYTES = 10 * 1024
 MAX_STEP_ERROR_CHARS = 2000
 MANUAL_RUNS_PER_MINUTE = 10
 WEBHOOK_RUNS_PER_MINUTE = 10
+# Manual retry of a failed run: hard cap per run (prevents a single run from
+# consuming the whole organizational retry budget).
+MAX_RUN_RETRIES = 3
 # Fixed 32-bit key for the system-wide rate-limit advisory lock (Postgres only,
 # ADR 0002). Must fit in a signed bigint-friendly int4 range for pg_advisory_xact_lock.
 _SYSTEM_RATE_LOCK_KEY = 0x53595354  # "SYST"
@@ -211,6 +214,87 @@ def start_run(
             step_name=step["name"],
         )
 
+    return run
+
+
+@transaction.atomic
+def retry_run(*, organization, run_id):
+    """Requeue the failed steps of a failed run.
+
+    Only ``FAILED`` steps are reset, so steps that already succeeded are never
+    executed (and delivered) twice. The run returns to ``RUNNING`` and the
+    worker picks the reset steps up on its next poll.
+
+    Returns ``None`` when the run belongs to another organization; raises
+    ``ValidationError`` when the retry is not allowed (wrong state, inactive
+    workflow, per-run cap or organizational rate limit).
+
+    Lock ordering follows ``start_run``: organization first, then the run.
+    """
+    now = timezone.now()
+    Organization.objects.select_for_update().filter(pk=organization.pk).first()
+    run = (
+        WorkflowRun.objects.for_organization(organization)
+        .select_for_update(of=("self",))
+        .select_related("workflow")
+        .filter(pk=run_id)
+        .first()
+    )
+    if run is None:
+        return None
+
+    if run.status != WorkflowRun.Status.FAILED:
+        raise ValidationError("Only failed runs can be retried.")
+    if not run.workflow.is_active:
+        raise ValidationError("Inactive workflows cannot be executed.")
+    if run.retries >= MAX_RUN_RETRIES:
+        raise ValidationError(
+            f"Retry limit reached: a run can be retried at most {MAX_RUN_RETRIES} times."
+        )
+
+    limit = int(getattr(settings, "RUN_RETRIES_PER_MINUTE", 5))
+    if limit > 0:
+        window_start = now - timedelta(minutes=1)
+        recent_retries = WorkflowRun.objects.filter(
+            organization=organization, last_retried_at__gte=window_start
+        ).count()
+        if recent_retries >= limit:
+            raise ValidationError(
+                f"Rate limit exceeded: maximum {limit} retries per minute for this organization."
+            )
+
+    requeued = StepRun.objects.filter(run=run, status=StepRun.Status.FAILED).update(
+        status=StepRun.Status.PENDING,
+        attempts=0,
+        error="",
+        next_attempt_at=None,
+        finished_at=None,
+        started_at=None,
+        lease_id=None,
+        leased_until=None,
+        worker_id="",
+        updated_at=now,
+    )
+    if requeued == 0:
+        raise ValidationError("The run has no failed steps to retry.")
+
+    run.status = WorkflowRun.Status.RUNNING
+    run.error = ""
+    run.finished_at = None
+    run.retries += 1
+    run.last_retried_at = now
+    run.save(
+        update_fields=[
+            "status",
+            "error",
+            "finished_at",
+            "retries",
+            "last_retried_at",
+            "updated_at",
+        ]
+    )
+
+    logger.info("Run %s manually retried (%s step(s) requeued).", run.pk, requeued)
     return run
 
 

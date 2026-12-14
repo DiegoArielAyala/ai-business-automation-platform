@@ -110,6 +110,8 @@ WEBHOOK_RUNS_PER_MINUTE = env.int("WEBHOOK_RUNS_PER_MINUTE", default=10)
 ORG_RUNS_PER_MINUTE = env.int("ORG_RUNS_PER_MINUTE", default=30)
 # System-wide hard cap across all organizations (0 disables it).
 SYSTEM_RUNS_PER_MINUTE = env.int("SYSTEM_RUNS_PER_MINUTE", default=120)
+# Manual retry of failed runs (per organization, per minute).
+RUN_RETRIES_PER_MINUTE = env.int("RUN_RETRIES_PER_MINUTE", default=5)
 
 # Retention: runs (and their steps/usage records) older than this are purged by
 # the ``purge_old_runs`` command. 0 disables purging.

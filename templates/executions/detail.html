@@ -7,7 +7,17 @@
     <h1 class="mt-1 text-3xl font-semibold tracking-tight">Run {{ run.id }}</h1>
     <p class="mt-2 text-sm text-slate-500">{{ run.workflow.name }} · v{{ run.workflow_version.version_number }} · {{ run.trigger }}</p>
   </div>
-  <a href="{% url 'executions:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+  <div class="flex items-center gap-4">
+    {% if run.status == "failed" %}
+      <form method="post" action="{% url 'executions:retry' run.id %}">
+        {% csrf_token %}
+        <button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-700">
+          Retry failed steps
+        </button>
+      </form>
+    {% endif %}
+    <a href="{% url 'executions:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+  </div>
 </div>
 
 <div class="mt-8 grid gap-6 lg:grid-cols-3">

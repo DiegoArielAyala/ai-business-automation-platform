@@ -43,6 +43,10 @@ class WorkflowRun(TenantModel):
     )
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    # Manual retries from the UI. ``last_retried_at`` feeds the per-organization
+    # retry rate limit; ``retries`` is the per-run cap.
+    retries = models.PositiveIntegerField(default=0)
+    last_retried_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

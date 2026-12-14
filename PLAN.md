@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fase 5 completada (código); Fase 4 pendiente solo del spike de Gemini**. Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fase 5 completada y commiteada (`5b337b8`); Fase 4 pendiente solo del spike de Gemini; Fase 6 en curso (reintentos manuales entregados).** Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -198,13 +198,13 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - Smoke: `manage.py smoke_test` in-process con datos sintéticos y limpieza garantizada; sale ≠0 si falla.
 - Fix: migración `workflows.0002` ahora backfillea `webhook_token` antes del índice único (la BD existente tenía filas previas y el `AddField` fallaba).
 
-**Evidencia:** sin commits nuevos aún (pendiente de aprobación para commitear).
+**Evidencia:** commit `5b337b8`.
 
 ### Fase 6 — Extensiones ⏳
 
 **Objetivo:** capacidades de producto posteriores a V1.
 
-- [ ] Reintentos manuales desde UI.
+- [x] Reintentos manuales desde UI.
 - [ ] Schedules.
 - [ ] Ramificaciones/condiciones.
 - [ ] Canvas visual.
@@ -214,6 +214,15 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 **Criterios de aceptación**
 - [ ] Cada extensión define alcance, riesgos de seguridad/coste, tests y criterio de rollout antes de implementarse.
 - [ ] No se habilita una extensión sin aislamiento tenant, límites de recursos y observabilidad mínima.
+
+**Notas de implementación — Reintentos manuales (2026-12-14):**
+- **Alcance:** botón “Retry failed steps” en el detalle de un run fallido; reencola únicamente los pasos `FAILED` y reabre el run. Los pasos `SUCCEEDED`/`SKIPPED` no se repiten (no se reenvían entregas ya exitosas ni se reejecuta la IA ya cobrada).
+- **Riesgos:** abuso para consumir cuota de IA/ancho de banda; reintentos en bucle; doble entrega si se reencolaran pasos ya completados.
+- **Protecciones:** solo runs en estado `FAILED`; workflow debe estar activo; aislamiento por organización (`select_for_update` org → run, igual orden que `start_run`); tope `MAX_RUN_RETRIES = 3` por run; rate limit org `RUN_RETRIES_PER_MINUTE` (default 5/min) sobre `last_retried_at`; los pasos reencolados pasan por las cuotas/concurrencía IA existentes; endpoint `POST` con login + CSRF.
+- **Tests:** `apps/executions/tests/test_manual_retry.py` (15 tests: servicio, límites, aislamiento, vista y fin del run con worker).
+- **Rollout:** migración aditiva `executions.0006`; sin cambios de comportamiento para runs existentes; visible solo en runs fallidos.
+
+**Pendiente de alcance antes de implementar:** schedules, ramificaciones/condiciones, canvas, API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
 
 ## Prueba E2E mínima (definición)
 
@@ -250,7 +259,8 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 
 ## Próximo paso propuesto
 
-Fase 5 cerrada en código. Queda:
+Fase 5 commiteada (`5b337b8`). Fase 6 en curso. Queda:
 
 1. **Fase 4 (1/7):** spike de Gemini detrás de `AIProvider` — requiere API key y aprobación de la dependencia `google-genai`.
-2. Commit de la Fase 5 (pendiente de aprobación) y, después, despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy.
+2. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy.
+3. Fase 6: schedules (siguiente extensión), y después ramificaciones, canvas, API keys, billing/RAG.

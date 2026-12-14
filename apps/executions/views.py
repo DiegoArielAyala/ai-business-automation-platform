@@ -2,10 +2,12 @@ import json
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.shortcuts import redirect, render
+from django.views.decorators.http import require_POST
 
-from .services import get_run, list_runs
+from .services import get_run, list_runs, retry_run
 
 
 def _require_organization(request):
@@ -80,3 +82,24 @@ def run_detail(request, run_id):
             "steps": steps,
         },
     )
+
+
+@login_required
+@require_POST
+def run_retry(request, run_id):
+    """Requeue the failed steps of a run owned by the active organization."""
+    organization = _require_organization(request)
+    if organization is None:
+        return redirect("core:dashboard")
+
+    try:
+        run = retry_run(organization=organization, run_id=run_id)
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0] if exc.messages else "Retry is not allowed.")
+        return redirect("executions:detail", run_id=run_id)
+
+    if run is None:
+        raise Http404("Run not found.")
+
+    messages.success(request, f"Run {run.id} queued for retry.")
+    return redirect("executions:detail", run_id=run_id)
