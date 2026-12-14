@@ -87,6 +87,37 @@ def test_version_rejects_a_workflow_from_another_organization():
     assert WorkflowVersion.objects.count() == 0
 
 
+def test_version_stores_definitions_without_null_condition_noise():
+    workflow = WorkflowFactory()
+    definition = {
+        "schema_version": 1,
+        "steps": [
+            {"type": "ai", "name": "Classify lead", "prompt": "Classify."},
+            {
+                "type": "http",
+                "name": "Send",
+                "url": "https://example.test/hook",
+                "when": [
+                    {"path": "steps.Classify lead.output.category", "op": "eq", "value": "hot"},
+                    {"path": "input.email", "op": "exists"},
+                ],
+            },
+        ],
+    }
+
+    version = create_workflow_version(
+        organization=workflow.organization,
+        workflow_id=workflow.id,
+        definition=definition,
+    )
+
+    stored = version.definition["steps"]
+    assert "when" not in stored[0]
+    assert stored[1]["when"][0]["value"] == "hot"
+    # ``exists`` carries no value: nulls are not persisted.
+    assert "value" not in stored[1]["when"][1]
+
+
 def test_workflow_name_is_unique_per_organization():
     workflow = WorkflowFactory(name="Lead triage")
 

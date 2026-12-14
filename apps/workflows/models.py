@@ -72,7 +72,10 @@ class WorkflowVersion(TenantModel):
         except PydanticValidationError as exc:
             raise ValidationError({"definition": format_validation_errors(exc)}) from exc
 
-        self.definition = validated.model_dump(mode="json")
+        # ``exclude_none`` keeps absent optionals (``when``) and value-less
+        # operators (``exists``) out of the stored JSON; nulls are re-added as
+        # defaults when the definition is validated again.
+        self.definition = validated.model_dump(mode="json", exclude_none=True)
         self.schema_version = validated.schema_version
         self.checksum = _definition_checksum(self.definition)
         super().save(*args, **kwargs)

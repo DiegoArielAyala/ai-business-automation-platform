@@ -2,7 +2,7 @@
 
 A SaaS platform to automate business processes with integrations, workflows, and AI.
 
-> Status: Phases 1-5 complete in code (foundation, workflows, execution engine, AI controls, hardening/deploy) and committed. Phase 4 closed (Gemini behind `AIProvider` + manual smoke test) and phase 6 in progress (manual retries, interval schedules). Not deployed yet. The first vertical will be lead triage.
+> Status: Phases 1-5 complete in code (foundation, workflows, execution engine, AI controls, hardening/deploy) and committed. Phase 4 closed (Gemini behind `AIProvider` + manual smoke test) and phase 6 in progress (manual retries, interval schedules, conditional branching). Not deployed yet. The first vertical will be lead triage.
 
 ## What it does (V1)
 
@@ -26,6 +26,7 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Data retention (`purge_old_runs`) and auth rate limiting (login/signup).
 - Manual retry of failed runs (requeues only the failed steps, org-scoped with per-run and per-minute limits).
 - Interval schedules per workflow, created by the worker loop with `SKIP LOCKED` claim and rate-limit backoff.
+- Conditional steps: any step can declare a bounded `when` condition (dot path over run input or previous step outputs, fixed operators); the worker skips the step when it does not hold, and a skipped AI step never calls the provider or consumes quota.
 - Post-deploy smoke test (`manage.py smoke_test`) with synthetic data.
 - Portable Docker deploy (web + worker + Postgres + Caddy/TLS); runbook in `docs/deploy.md`.
 - Minimal responsive UI with Tailwind CSS.
@@ -93,7 +94,7 @@ Workflows are stored as immutable, validated versions (ADR 0004):
 - `Workflow` holds identity.
 - `WorkflowVersion` holds an immutable JSONB definition with a `schema_version`.
 - A `WorkflowRun` references the exact version it executed.
-- When the definition schema changes, a pure, tested migrator upcasts old versions in memory. Published versions are never rewritten.
+- Adding an optional field with a default (like `when`) keeps `schema_version` valid for old definitions; a breaking change bumps it and adds a pure, tested migrator that upcasts old versions in memory. Published versions are never rewritten.
 - Old runs remain reproducible even after the runtime schema evolves.
 
 ## Step execution and retries
@@ -104,6 +105,7 @@ A small worker process runs in the same codebase; there is no Redis or Celery in
 - Steps run in order: a step is claimable only after every earlier step in its run is `SUCCEEDED` or `SKIPPED`.
 - AI steps call the configured provider. Slack steps post a JSON `{"text": ...}` message to an incoming webhook. HTTP steps send a request to the configured URL.
 - A failed step is retried up to 3 attempts with exponential backoff (`2s`, `4s`). After the last attempt it becomes `FAILED` and the run fails.
+- Before executing a step, the worker evaluates its `when` conditions (AND). If any fails, the step is marked `SKIPPED` without executing — no provider call, no delivery, no attempt consumed. A run with skipped steps finishes as `partial`.
 - Run and step state (`attempts`, `next_attempt_at`, timestamps, output, error) is persisted for debugging and audit.
 
 ### Leases, crash recovery, and concurrency

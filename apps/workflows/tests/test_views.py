@@ -147,6 +147,125 @@ def test_create_workflow_requires_an_ai_prompt(client):
     assert Workflow.objects.count() == 0
 
 
+def test_create_page_shows_the_condition_fields(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    response = client.get(reverse("workflows:create"))
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert "action_condition_path" in content
+    assert "action_condition_op" in content
+
+
+def test_create_workflow_with_a_condition(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    response = client.post(
+        reverse("workflows:create"),
+        slack_payload(
+            action_condition_path="steps.Classify lead.output.category",
+            action_condition_op="eq",
+            action_condition_value="hot",
+        ),
+    )
+
+    assert response.status_code == 302
+    workflow = Workflow.objects.get(name="Lead triage")
+    step = workflow.versions.get().definition["steps"][1]
+    assert step["when"] == [
+        {
+            "path": "steps.Classify lead.output.category",
+            "op": "eq",
+            "value": "hot",
+        }
+    ]
+
+
+def test_create_workflow_parses_json_condition_values(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    response = client.post(
+        reverse("workflows:create"),
+        slack_payload(
+            action_condition_path="input.category",
+            action_condition_op="in",
+            action_condition_value='["hot", "warm"]',
+        ),
+    )
+
+    assert response.status_code == 302
+    step = Workflow.objects.get(name="Lead triage").versions.get().definition["steps"][1]
+    assert step["when"][0]["value"] == ["hot", "warm"]
+
+
+def test_create_workflow_rejects_a_condition_referencing_a_later_step(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    response = client.post(
+        reverse("workflows:create"),
+        slack_payload(
+            action_condition_path="steps.Notify Slack.output.category",
+            action_condition_op="exists",
+        ),
+    )
+
+    assert response.status_code == 200
+    assert "previous step" in response.content.decode()
+    assert Workflow.objects.count() == 0
+    assert WorkflowVersion.objects.count() == 0
+
+
+def test_create_workflow_condition_requires_path_and_operator(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    path_only = client.post(
+        reverse("workflows:create"),
+        slack_payload(action_condition_path="input.email"),
+    )
+    assert path_only.status_code == 200
+    assert "operator" in path_only.content.decode()
+    assert Workflow.objects.count() == 0
+
+    operator_only = client.post(
+        reverse("workflows:create"),
+        slack_payload(action_condition_op="eq", action_condition_value="x"),
+    )
+    assert operator_only.status_code == 200
+    assert "path" in operator_only.content.decode()
+    assert Workflow.objects.count() == 0
+
+
+def test_create_workflow_condition_requires_a_value_when_not_exists(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    response = client.post(
+        reverse("workflows:create"),
+        slack_payload(action_condition_path="input.email", action_condition_op="eq"),
+    )
+
+    assert response.status_code == 200
+    assert "value" in response.content.decode()
+    assert Workflow.objects.count() == 0
+
+
+def test_create_workflow_without_condition_stores_no_when(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    response = client.post(reverse("workflows:create"), slack_payload())
+
+    assert response.status_code == 302
+    steps = Workflow.objects.get(name="Lead triage").versions.get().definition["steps"]
+    assert all("when" not in step for step in steps)
+
+
 def test_create_workflow_rejects_a_duplicate_name(client):
     membership = MembershipFactory()
     WorkflowFactory(organization=membership.organization, name="Lead triage")

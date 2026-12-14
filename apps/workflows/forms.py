@@ -1,9 +1,15 @@
+import json
+
 from django import forms
 from django.core.exceptions import ValidationError
 from pydantic import ValidationError as PydanticValidationError
 
 from .models import MAX_SCHEDULE_INTERVAL_MINUTES, MIN_SCHEDULE_INTERVAL_MINUTES
-from .schema import format_validation_errors, validate_workflow_definition
+from .schema import (
+    CONDITION_OPS,
+    format_validation_errors,
+    validate_workflow_definition,
+)
 
 
 class ManualRunForm(forms.Form):
@@ -115,6 +121,68 @@ class WorkflowCreateForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 3}),
         label="HTTP body template",
     )
+    action_condition_path = forms.CharField(
+        required=False,
+        max_length=200,
+        label="Condition path",
+        help_text=(
+            "Optional: run this action only when the condition holds. Example: "
+            "steps.Classify lead.output.category or input.email. Leave empty to "
+            "always run the action."
+        ),
+    )
+    action_condition_op = forms.ChoiceField(
+        required=False,
+        choices=[("", "—")] + [(op, op) for op in CONDITION_OPS],
+        label="Condition operator",
+    )
+    action_condition_value = forms.CharField(
+        required=False,
+        label="Condition value",
+        help_text=(
+            'JSON value: "hot", 42, true or ["hot", "warm"]. Plain text is kept '
+            'as text. Ignored for the "exists" operator.'
+        ),
+    )
+
+    def _build_condition(self, cleaned):
+        """Build the optional ``when`` list for the action step, or ``None``.
+
+        Cross-field errors are attached to the form; the definition itself is
+        still validated by Pydantic afterwards, which catches unknown paths,
+        operators and forward references.
+        """
+        path = (cleaned.get("action_condition_path") or "").strip()
+        op = cleaned.get("action_condition_op") or ""
+        raw_value = (cleaned.get("action_condition_value") or "").strip()
+
+        if not path and not op and not raw_value:
+            return None
+        if not path:
+            self.add_error(
+                "action_condition_path",
+                "Enter a path for the condition, or clear the operator and value.",
+            )
+            return None
+        if not op:
+            self.add_error("action_condition_op", "Select an operator for the condition.")
+            return None
+        if op == "exists":
+            return {"path": path, "op": op}
+        if not raw_value:
+            self.add_error("action_condition_value", "Enter a value for the condition.")
+            return None
+        try:
+            value = json.loads(raw_value)
+        except json.JSONDecodeError:
+            value = raw_value
+        if isinstance(value, dict):
+            self.add_error(
+                "action_condition_value",
+                "The condition value must be a scalar or a list, not an object.",
+            )
+            return None
+        return {"path": path, "op": op, "value": value}
 
     def clean(self):
         cleaned = super().clean()
@@ -132,6 +200,10 @@ class WorkflowCreateForm(forms.Form):
         if self.errors:
             return cleaned
 
+        condition = self._build_condition(cleaned)
+        if self.errors:
+            return cleaned
+
         steps = [
             {
                 "type": "ai",
@@ -140,24 +212,23 @@ class WorkflowCreateForm(forms.Form):
             }
         ]
         if action == self.ACTION_SLACK:
-            steps.append(
-                {
-                    "type": "slack",
-                    "name": "Notify Slack",
-                    "webhook_url": cleaned["slack_webhook_url"],
-                    "message_template": cleaned["slack_message_template"],
-                }
-            )
+            action_step = {
+                "type": "slack",
+                "name": "Notify Slack",
+                "webhook_url": cleaned["slack_webhook_url"],
+                "message_template": cleaned["slack_message_template"],
+            }
         else:
-            steps.append(
-                {
-                    "type": "http",
-                    "name": "Send HTTP request",
-                    "url": cleaned["http_url"],
-                    "method": cleaned.get("http_method") or "POST",
-                    "body_template": cleaned.get("http_body_template") or "",
-                }
-            )
+            action_step = {
+                "type": "http",
+                "name": "Send HTTP request",
+                "url": cleaned["http_url"],
+                "method": cleaned.get("http_method") or "POST",
+                "body_template": cleaned.get("http_body_template") or "",
+            }
+        if condition:
+            action_step["when"] = [condition]
+        steps.append(action_step)
 
         try:
             definition = validate_workflow_definition({"schema_version": 1, "steps": steps})

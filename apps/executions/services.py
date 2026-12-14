@@ -16,7 +16,7 @@ from django.utils import timezone
 from apps.accounts.models import Organization
 from apps.ai.providers import AIProviderError, AIRequest, get_ai_provider
 from apps.workflows.models import Workflow, WorkflowSchedule
-from apps.workflows.schema import StepType
+from apps.workflows.schema import StepType, evaluate_conditions
 
 from .delivery import deliver_step, get_http_client
 from .models import AIUsageRecord, StepRun, WorkflowRun
@@ -804,6 +804,65 @@ def recover_expired_steps(*, now=None):
     return expired
 
 
+def _condition_context(step):
+    """Build the evaluation context: run input plus previous step outputs.
+
+    Only steps with a lower index are visible, mirroring the validation-time
+    rule that a condition may only reference previous steps. Among those, only
+    succeeded steps contribute output: a skipped step left no value, so a
+    condition that depends on it evaluates against null.
+    """
+    run = step.run
+    previous = [s for s in run.steps.all() if s.step_index < step.step_index]
+    input_data = run.input if isinstance(run.input, dict) else {}
+    step_outputs = {
+        s.step_name: s.output
+        for s in previous
+        if s.status == StepRun.Status.SUCCEEDED and isinstance(s.output, dict)
+    }
+    return {"input": input_data, "steps": step_outputs}, [s.step_name for s in previous]
+
+
+def _condition_holds(step, step_definition) -> bool:
+    """True when the step should execute (no condition, or all conditions hold)."""
+    conditions = step_definition.get("when")
+    if not conditions:
+        return True
+    context, previous_names = _condition_context(step)
+    return evaluate_conditions(conditions, context=context, step_names=previous_names)
+
+
+def _skip_step(step, now):
+    """Mark a step skipped by its condition, only while this worker owns the lease.
+
+    Mirrors ``_complete_step``: the write is fenced by ``lease_id`` so a
+    stalled worker cannot skip a step that another worker has reclaimed. The
+    attempt counted by the claim is given back — a skip is not an execution.
+    """
+    fields = {
+        "status": StepRun.Status.SKIPPED,
+        "output": {"skipped": "condition not met"},
+        "error": "",
+        "attempts": max(step.attempts - 1, 0),
+        "finished_at": now,
+        "next_attempt_at": None,
+        "lease_id": None,
+        "leased_until": None,
+        "worker_id": "",
+        "updated_at": now,
+    }
+    with transaction.atomic():
+        updated = _owned_step(step).update(**fields)
+        if not updated:
+            logger.warning("Discarding skip for step %s: lease was lost.", step.pk)
+            step.refresh_from_db()
+            return False
+        for field, value in fields.items():
+            setattr(step, field, value)
+        _finalize_run(step.run, now)
+    return True
+
+
 def execute_step(step, *, provider=None, client=None, now=None):
     """Execute an already-claimed step and update the run state."""
     now = now or timezone.now()
@@ -811,6 +870,12 @@ def execute_step(step, *, provider=None, client=None, now=None):
         raise ValueError("Step must be claimed before it can be executed.")
 
     try:
+        step_definition = step.run.workflow_version.definition["steps"][step.step_index]
+        if not _condition_holds(step, step_definition):
+            # Condition evaluation happens before any dispatch: a skipped AI
+            # step never reaches the provider, so it consumes no quota.
+            _skip_step(step, now)
+            return step
         if step.step_type == StepType.AI:
             _execute_ai_step(step, provider or get_ai_provider(), now=now)
         else:

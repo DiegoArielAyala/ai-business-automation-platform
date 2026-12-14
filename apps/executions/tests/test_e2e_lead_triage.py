@@ -147,6 +147,52 @@ def test_e2e_transient_delivery_failure_is_retried_and_recovers(client, monkeypa
     assert run.status == WorkflowRun.Status.SUCCEEDED
 
 
+def test_e2e_conditional_action_is_skipped_when_the_condition_does_not_hold(client, monkeypatch):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+    response = client.post(
+        reverse("workflows:create"),
+        {
+            "name": "Conditional triage",
+            "description": "",
+            "ai_prompt": "Classify the lead as hot, warm or cold.",
+            "action_type": "http",
+            "http_url": "https://example.test/leads",
+            "http_method": "POST",
+            "http_body_template": "{}",
+            "slack_webhook_url": "",
+            "slack_message_template": "",
+            # The fake provider answers category "unknown", so this never holds.
+            "action_condition_path": "steps.Classify lead.output.category",
+            "action_condition_op": "eq",
+            "action_condition_value": "hot",
+        },
+    )
+    assert response.status_code == 302, response.content.decode()
+    workflow = Workflow.objects.get(name="Conditional triage")
+
+    response = _post_webhook(client, workflow, '{"email": "lead@example.com"}')
+    assert response.status_code == 202
+    run = WorkflowRun.objects.get(pk=response.json()["run_id"])
+
+    fake = FakeHttpClient(OutboundResponse(status_code=200, body="ok"))
+    _run_worker_until_terminal(run, fake, monkeypatch)
+
+    run.refresh_from_db()
+    assert run.status == WorkflowRun.Status.PARTIAL
+    steps = list(run.steps.order_by("step_index"))
+    assert [step.status for step in steps] == [
+        StepRun.Status.SUCCEEDED,
+        StepRun.Status.SKIPPED,
+    ]
+    assert fake.requests == []  # the condition failed, so nothing was delivered
+
+    # The skip is visible in the run history for the owning organization.
+    detail = client.get(reverse("executions:detail", args=[run.pk]))
+    assert detail.status_code == 200
+    assert "skipped" in detail.content.decode()
+
+
 def test_e2e_oversized_webhook_payload_is_rejected_without_creating_a_run(client):
     membership = MembershipFactory()
     workflow = _create_workflow_via_ui(client, membership)

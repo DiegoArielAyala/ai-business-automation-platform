@@ -3,13 +3,17 @@
 The definition is stored as JSONB, but it is never accepted blindly. Pydantic
 validates the envelope and each step type before the version is saved.
 
-Schema evolution rule: when this schema changes, bump ``SCHEMA_VERSION`` and add
-a pure migrator that upcasts old definitions in memory. Published versions are
-never rewritten (see ADR 0004).
+Schema evolution rule: adding an optional field with a default (such as
+``when``) is backward compatible — old definitions keep validating and
+``SCHEMA_VERSION`` stays unchanged. When a change breaks old definitions, bump
+``SCHEMA_VERSION`` and add a pure migrator that upcasts old definitions in
+memory. Published versions are never rewritten (see ADR 0004).
 """
 
 from enum import StrEnum
-from typing import Annotated, Literal
+from operator import gt as _op_gt
+from operator import lt as _op_lt
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -26,6 +30,198 @@ from apps.core.url_validation import UnsafeURLError, validate_outbound_url
 SCHEMA_VERSION = 1
 MAX_STEPS = 25
 
+# Conditional execution (phase 6). A step may declare ``when``: a bounded
+# comparison the worker evaluates before running it. This is deliberately not
+# an expression language — paths are plain dot notation, operators are a
+# closed set and values are bounded scalars — so validation stays declarative
+# and evaluation is side-effect free (no eval, no parser, no new dependency).
+CONDITION_OPS = ("eq", "ne", "in", "not_in", "contains", "exists", "gt", "lt")
+MAX_CONDITIONS_PER_STEP = 5
+MAX_CONDITION_PATH_CHARS = 200
+MAX_CONDITION_PATH_DEPTH = 6
+MAX_CONDITION_VALUE_CHARS = 500
+MAX_CONDITION_VALUE_ITEMS = 20
+
+
+def match_step_name(remainder: str, step_names) -> str | None:
+    """Return the longest known step name that prefixes ``remainder``.
+
+    Step names may contain spaces and dots, so ``steps.<name>.<key>`` cannot be
+    split on dots blindly. Validation and the worker both bind the name by
+    trying known names longest-first, which keeps the interpretation
+    deterministic for every definition that passes validation.
+    """
+    best = None
+    for name in step_names:
+        if remainder == name or remainder.startswith(f"{name}."):
+            if best is None or len(name) > len(best):
+                best = name
+    return best
+
+
+class Condition(BaseModel):
+    """One bounded comparison: ``<path> <op> <value>``.
+
+    Paths resolve against the run context built by the worker: ``input.*``
+    walks the run input and ``steps.<name>...`` walks the stored output of a
+    previous step (bound with :func:`match_step_name`).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1, max_length=MAX_CONDITION_PATH_CHARS)
+    op: Literal["eq", "ne", "in", "not_in", "contains", "exists", "gt", "lt"]
+    value: str | int | float | bool | None | list[str | int | float | bool] = None
+
+    @field_validator("path")
+    @classmethod
+    def path_is_well_formed(cls, value: str) -> str:
+        segments = value.split(".")
+        if any(not segment for segment in segments):
+            raise ValueError("Condition path must not contain empty segments.")
+        if len(segments) > MAX_CONDITION_PATH_DEPTH:
+            raise ValueError(
+                f"Condition path must have at most {MAX_CONDITION_PATH_DEPTH} segments."
+            )
+        if segments[0] not in ("input", "steps"):
+            raise ValueError("Condition path must start with 'input' or 'steps'.")
+        if segments[0] == "steps" and len(segments) < 2:
+            raise ValueError("A 'steps' condition path must include a step name.")
+        if any(segment.startswith("__") for segment in segments):
+            raise ValueError("Condition path segments must not start with '__'.")
+        return value
+
+    @model_validator(mode="after")
+    def value_fits_operator(self):
+        if self.op == "exists":
+            if self.value is not None:
+                raise ValueError("'exists' does not take a value.")
+            return self
+
+        if self.op in ("in", "not_in"):
+            if not isinstance(self.value, list) or not self.value:
+                raise ValueError(f"'{self.op}' requires a non-empty list value.")
+            if len(self.value) > MAX_CONDITION_VALUE_ITEMS:
+                raise ValueError(f"'{self.op}' accepts at most {MAX_CONDITION_VALUE_ITEMS} values.")
+            candidates = self.value
+        elif self.op in ("gt", "lt"):
+            if isinstance(self.value, bool) or not isinstance(self.value, (int, float, str)):
+                raise ValueError(f"'{self.op}' requires a number or string value.")
+            candidates = [self.value]
+        else:  # eq, ne, contains
+            if isinstance(self.value, list):
+                raise ValueError(f"'{self.op}' requires a scalar value.")
+            if self.op == "contains" and self.value is None:
+                raise ValueError("'contains' requires a value.")
+            candidates = [self.value]
+
+        for candidate in candidates:
+            if isinstance(candidate, str) and len(candidate) > MAX_CONDITION_VALUE_CHARS:
+                raise ValueError(
+                    f"Condition values must be at most {MAX_CONDITION_VALUE_CHARS} characters."
+                )
+        return self
+
+
+def resolve_condition_path(path: str, context: dict, step_names) -> Any:
+    """Walk ``path`` over the run context; missing data resolves to ``None``.
+
+    ``None`` means "no value" and each operator decides what to do with it
+    (``exists`` is false, ``eq`` compares against null). The walker never
+    raises: it only steps into dictionaries and stops at the first missing or
+    non-mapping segment.
+    """
+    segments = path.split(".")
+    root = segments[0]
+    if root == "input":
+        node = context.get("input")
+        segments = segments[1:]
+    elif root == "steps":
+        remainder = ".".join(segments[1:])
+        name = match_step_name(remainder, step_names)
+        if name is None:
+            return None
+        steps = context.get("steps")
+        node = steps.get(name) if isinstance(steps, dict) else None
+        segments = [] if remainder == name else remainder[len(name) + 1 :].split(".")
+    else:
+        return None
+
+    for segment in segments:
+        if isinstance(node, dict) and segment in node:
+            node = node[segment]
+        else:
+            return None
+    return node
+
+
+def _values_equal(left, right) -> bool:
+    """JSON-ish equality that never confuses ``true`` with ``1``."""
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return left == right
+    return type(left) is type(right) and left == right
+
+
+def _contains(left, right) -> bool:
+    if isinstance(left, str):
+        return isinstance(right, str) and right in left
+    if isinstance(left, list):
+        return any(_values_equal(item, right) for item in left)
+    if isinstance(left, dict):
+        return any(_values_equal(key, right) for key in left)
+    return False
+
+
+def _ordered(left, right, compare) -> bool:
+    # Order only within one kind of value: mixed types (and booleans, which
+    # Python treats as integers) never compare — the condition is just false.
+    if isinstance(left, bool) or isinstance(right, bool):
+        return False
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return compare(left, right)
+    if isinstance(left, str) and isinstance(right, str):
+        return compare(left, right)
+    return False
+
+
+def evaluate_condition(condition: dict, *, context: dict, step_names) -> bool:
+    """Evaluate one stored condition against the run context.
+
+    Definitions are validated at publish time, but evaluation still never
+    raises: unknown operators and unexpected data simply evaluate to false so
+    a bad stored value cannot crash the worker loop.
+    """
+    left = resolve_condition_path(condition.get("path", ""), context, step_names)
+    op = condition.get("op")
+    right = condition.get("value")
+
+    if op == "exists":
+        return left is not None
+    if op == "eq":
+        return _values_equal(left, right)
+    if op == "ne":
+        return not _values_equal(left, right)
+    if op == "in":
+        return isinstance(right, list) and any(_values_equal(left, item) for item in right)
+    if op == "not_in":
+        return isinstance(right, list) and not any(_values_equal(left, item) for item in right)
+    if op == "contains":
+        return _contains(left, right)
+    if op == "gt":
+        return _ordered(left, right, _op_gt)
+    if op == "lt":
+        return _ordered(left, right, _op_lt)
+    return False
+
+
+def evaluate_conditions(conditions, *, context: dict, step_names) -> bool:
+    """Evaluate a step's ``when`` list as AND. No conditions always hold."""
+    if not conditions:
+        return True
+    return all(evaluate_condition(c, context=context, step_names=step_names) for c in conditions)
+
 
 class StepType(StrEnum):
     AI = "ai"
@@ -37,6 +233,12 @@ class _StepBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=100)
+    # Optional gate: the worker skips the step when this evaluates to false.
+    when: list[Condition] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_CONDITIONS_PER_STEP,
+    )
 
 
 class AiStep(_StepBase):
@@ -96,6 +298,27 @@ class WorkflowDefinition(BaseModel):
         names = [step.name for step in self.steps]
         if len(names) != len(set(names)):
             raise ValueError("Step names must be unique within a workflow.")
+        return self
+
+    @model_validator(mode="after")
+    def conditions_reference_previous_steps(self):
+        """Bind ``steps.<name>`` to a step that already ran before this one.
+
+        Requiring a previous step makes forward references (and therefore
+        cycles) impossible, and guarantees the referenced output exists by the
+        time the worker evaluates the condition.
+        """
+        for index, step in enumerate(self.steps):
+            previous_names = [previous.name for previous in self.steps[:index]]
+            for condition in step.when or []:
+                if not condition.path.startswith("steps."):
+                    continue
+                remainder = condition.path.split(".", 1)[1]
+                if match_step_name(remainder, previous_names) is None:
+                    raise ValueError(
+                        f"Condition path '{condition.path}' in step '{step.name}' "
+                        "must reference a previous step."
+                    )
         return self
 
 

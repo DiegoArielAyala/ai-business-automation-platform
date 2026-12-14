@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales y schedules entregados).** Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules y ramificaciones/condiciones entregados).** Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -39,7 +39,7 @@ Caso de uso inicial: **triage de leads**.
 
 ## Fuera de alcance (V1)
 
-- Canvas visual, ramificaciones, schedules.
+- Canvas visual, y schedules/ramificaciones originales de V1 (entregados como extensiones de Fase 6).
 - Slack App/OAuth (solo Incoming Webhook).
 - Invitaciones/roles avanzados/facturación.
 - API pública con API keys, RAG/documentos.
@@ -221,7 +221,7 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 
 - [x] Reintentos manuales desde UI.
 - [x] Schedules.
-- [ ] Ramificaciones/condiciones.
+- [x] Ramificaciones/condiciones.
 - [ ] Canvas visual.
 - [ ] API pública/API keys.
 - [ ] Billing/roles avanzados/RAG.
@@ -248,6 +248,15 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - **Evidencia:** commits `f22c2f1` (reintentos manuales) y `9e9fc71` (schedules).
 
 **Pendiente de alcance antes de implementar:** ramificaciones/condiciones, canvas, API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
+
+**Notas de implementación — Ramificaciones/condiciones (2026-12-14):**
+- **Alcance:** campo opcional `when` en cualquier step (lista AND, 1–5 condiciones): `path` acotado (raíces `input.*` o `steps.<nombre de step anterior>.*`) + operador cerrado (`eq`, `ne`, `in`, `not_in`, `contains`, `exists`, `gt`, `lt`) + `value` acotado (escalar o lista de escalares, ≤500 chars / ≤20 items). El worker evalúa antes del dispatch; si no se cumple, el step pasa a `SKIPPED` sin ejecutar: sin llamada al proveedor IA, sin `AIUsageRecord`, sin entrega y sin consumir el intento del claim. El editor añade los tres campos de condición al paso de acción.
+- **Decisiones técnicas:** sin lenguaje de expresiones ni `eval` (validación declarativa en Pydantic, evaluación pura en `schema.py`, cero dependencias nuevas); referencias solo a steps anteriores en tiempo de publicación (imposibilita ciclos y garantiza que la salida exista); `steps.<nombre>` se resuelve con el **nombre más largo** compartiendo validación y runtime (los nombres admiten espacios y puntos); valor ausente → `None` (`exists` false, `eq` compara contra null — documentado); tipos mezclados/booleanos nunca ordenan ni igualan (`true ≠ 1`); el skip escribe con el mismo guardado por lease que `_complete_step`; `SCHEMA_VERSION` sigue en 1 (campo opcional aditivo, sin migración; la regla del docstring quedó explícita).
+- **Riesgos:** ramas que skipean todo (el run queda `partial` con los pasos visibles, nunca `succeeded`); evaluación que falle (el `try` de `execute_step` la convierte en retry acotado, no en skip silencioso); pérdida de lease durante el skip (descartado, como en completion); el ahorro de IA es por diseño — el skip ocurre **antes** de `_reserve_ai_usage`, no se evaden cuotas.
+- **Tests (57 nuevos):** `apps/workflows/tests/test_schema_conditions.py` (25: validación, referencias, límites, compat con definiciones sin `when`), `apps/workflows/tests/test_condition_evaluation.py` (13: evaluador puro), `apps/executions/tests/test_conditions.py` (10: skip/branching en worker, cuota IA, lease, recovery, retry), `test_views.py` (+7: formulario y errores), `test_models.py` (+1: almacenamiento sin ruido `null`) y E2E `test_e2e_lead_triage.py` (+1: webhook → AI → condición fallida → `partial` sin entrega).
+- **Rollout:** sin migraciones ni endpoints nuevos; definiciones/versiones existentes sin `when` se comportan igual; sin cambios de aislamiento, rate limits ni cuotas. Limitación documentada: el formulario sigue siendo de 2 pasos (condiciona el paso de acción); `when` en cualquier step queda soportado por schema/worker para canvas/API.
+
+**Pendiente de alcance antes de implementar:** canvas, API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
 
 ## Prueba E2E mínima (definición)
 
@@ -287,5 +296,5 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 Fases 1-5 y 4 cerradas. Fase 6 en curso. Queda:
 
 1. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy (y `ai_smoke` contra Gemini si se usa el proveedor real).
-2. Fase 6: ramificaciones/condiciones (siguiente extensión), y después canvas, API keys, billing/RAG.
+2. Fase 6: canvas visual (siguiente extensión), y después API keys, billing/RAG.
 3. Deuda: costo estimado por llamada IA (ADR 0006) y, opcional, E2E completo con proveedor real en un entorno de demo.
