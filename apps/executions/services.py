@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Organization
 from apps.ai.providers import AIProviderError, AIRequest, get_ai_provider
-from apps.workflows.models import Workflow
+from apps.workflows.models import Workflow, WorkflowSchedule
 from apps.workflows.schema import StepType
 
 from .delivery import deliver_step, get_http_client
@@ -107,7 +107,11 @@ def _enforce_system_rate_limit(*, now):
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [_SYSTEM_RATE_LOCK_KEY])
     window_start = now - timedelta(minutes=1)
     system_count = WorkflowRun.objects.filter(
-        trigger__in=[WorkflowRun.Trigger.MANUAL, WorkflowRun.Trigger.WEBHOOK],
+        trigger__in=[
+            WorkflowRun.Trigger.MANUAL,
+            WorkflowRun.Trigger.WEBHOOK,
+            WorkflowRun.Trigger.SCHEDULE,
+        ],
         created_at__gte=window_start,
     ).count()
     if system_count >= limit:
@@ -146,36 +150,44 @@ def start_run(
     if enforce_active and not workflow.is_active:
         raise ValidationError("Inactive workflows cannot be executed.")
 
-    if trigger in {WorkflowRun.Trigger.MANUAL, WorkflowRun.Trigger.WEBHOOK}:
+    rate_limited_triggers = {
+        WorkflowRun.Trigger.MANUAL,
+        WorkflowRun.Trigger.WEBHOOK,
+        WorkflowRun.Trigger.SCHEDULE,
+    }
+    if trigger in rate_limited_triggers:
         window_start = timezone.now() - timedelta(minutes=1)
 
-        setting_name = (
-            "MANUAL_RUNS_PER_MINUTE"
-            if trigger == WorkflowRun.Trigger.MANUAL
-            else "WEBHOOK_RUNS_PER_MINUTE"
-        )
-        default_limit = (
-            MANUAL_RUNS_PER_MINUTE
-            if trigger == WorkflowRun.Trigger.MANUAL
-            else WEBHOOK_RUNS_PER_MINUTE
-        )
-        workflow_limit = int(getattr(settings, setting_name, default_limit))
-        workflow_count = WorkflowRun.objects.filter(
-            organization=organization,
-            workflow=workflow,
-            trigger=trigger,
-            created_at__gte=window_start,
-        ).count()
-        if workflow_count >= workflow_limit:
-            raise ValidationError(
-                f"Rate limit exceeded: maximum {workflow_limit} {trigger} runs per minute for this workflow."
+        # Per-workflow window applies to manual/webhook only: a schedule is
+        # already throttled by its interval (minimum 5 minutes).
+        if trigger in {WorkflowRun.Trigger.MANUAL, WorkflowRun.Trigger.WEBHOOK}:
+            setting_name = (
+                "MANUAL_RUNS_PER_MINUTE"
+                if trigger == WorkflowRun.Trigger.MANUAL
+                else "WEBHOOK_RUNS_PER_MINUTE"
             )
+            default_limit = (
+                MANUAL_RUNS_PER_MINUTE
+                if trigger == WorkflowRun.Trigger.MANUAL
+                else WEBHOOK_RUNS_PER_MINUTE
+            )
+            workflow_limit = int(getattr(settings, setting_name, default_limit))
+            workflow_count = WorkflowRun.objects.filter(
+                organization=organization,
+                workflow=workflow,
+                trigger=trigger,
+                created_at__gte=window_start,
+            ).count()
+            if workflow_count >= workflow_limit:
+                raise ValidationError(
+                    f"Rate limit exceeded: maximum {workflow_limit} {trigger} runs per minute for this workflow."
+                )
 
-        # Org-wide top: all manual + webhook runs across every workflow.
+        # Org-wide top: manual, webhook and scheduled runs across every workflow.
         org_limit = int(settings.ORG_RUNS_PER_MINUTE)
         org_count = WorkflowRun.objects.filter(
             organization=organization,
-            trigger__in=[WorkflowRun.Trigger.MANUAL, WorkflowRun.Trigger.WEBHOOK],
+            trigger__in=list(rate_limited_triggers),
             created_at__gte=window_start,
         ).count()
         if org_count >= org_limit:
@@ -296,6 +308,81 @@ def retry_run(*, organization, run_id):
 
     logger.info("Run %s manually retried (%s step(s) requeued).", run.pk, requeued)
     return run
+
+
+SCHEDULE_BACKOFF_SECONDS = 60
+MAX_SCHEDULES_PER_TICK = 10
+
+
+@transaction.atomic
+def trigger_due_schedules(*, now=None, max_schedules=MAX_SCHEDULES_PER_TICK):
+    """Create runs for schedules whose next execution time has passed.
+
+    Returns the runs created during this tick. Locking follows the canonical
+    order used everywhere else — organization → workflow → schedule — and the
+    schedule row is taken with ``SKIP LOCKED`` and re-checked after the lock is
+    acquired, so concurrent workers cannot create duplicate runs for the same
+    schedule.
+    """
+    now = now or timezone.now()
+    due_ids = list(
+        WorkflowSchedule.objects.filter(enabled=True, next_run_at__lte=now)
+        .order_by("next_run_at", "id")
+        .values_list("id", flat=True)[:max_schedules]
+    )
+
+    created = []
+    for schedule_id in due_ids:
+        probe = (
+            WorkflowSchedule.objects.select_related("workflow")
+            .filter(pk=schedule_id, enabled=True, next_run_at__lte=now)
+            .first()
+        )
+        if probe is None:
+            continue
+
+        Organization.objects.select_for_update().filter(pk=probe.organization_id).first()
+        Workflow.objects.select_for_update().filter(pk=probe.workflow_id).first()
+        schedule = (
+            WorkflowSchedule.objects.select_for_update(skip_locked=True, of=("self",))
+            .select_related("workflow")
+            .filter(pk=schedule_id, enabled=True, next_run_at__lte=now)
+            .first()
+        )
+        if schedule is None:
+            continue  # another worker claimed it, or it was just changed
+
+        if not schedule.workflow.is_active:
+            schedule.enabled = False
+            schedule.next_run_at = None
+            schedule.save(update_fields=["enabled", "next_run_at", "updated_at"])
+            logger.info("Disabled schedule %s: its workflow is inactive.", schedule.pk)
+            continue
+
+        try:
+            run = start_run(
+                organization=schedule.organization,
+                workflow_id=schedule.workflow_id,
+                trigger=WorkflowRun.Trigger.SCHEDULE,
+                input_data={},
+            )
+        except ValidationError as exc:
+            # Rate limited: back off instead of failing the worker loop. The
+            # schedule stays enabled and is retried on a later tick.
+            logger.warning("Schedule %s skipped: %s", schedule.pk, _bounded_error(exc))
+            schedule.next_run_at = now + timedelta(seconds=SCHEDULE_BACKOFF_SECONDS)
+            schedule.save(update_fields=["next_run_at", "updated_at"])
+            continue
+
+        if run is None:
+            continue
+
+        schedule.last_run_at = now
+        schedule.next_run_at = now + timedelta(minutes=schedule.interval_minutes)
+        schedule.save(update_fields=["last_run_at", "next_run_at", "updated_at"])
+        created.append(run)
+
+    return created
 
 
 def _eligible_steps(now):
@@ -738,10 +825,11 @@ def execute_step(step, *, provider=None, client=None, now=None):
 
 
 def process_one_step(*, provider=None, client=None, now=None):
-    """Recover dead leases, then claim and execute one step.
+    """Tick the scheduler, recover dead leases, then claim and execute one step.
 
     Returns ``None`` when there is no work.
     """
+    trigger_due_schedules(now=now)
     recover_expired_steps(now=now)
     step = claim_step(now=now)
     if step is None:

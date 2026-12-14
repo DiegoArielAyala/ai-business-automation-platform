@@ -2,6 +2,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from pydantic import ValidationError as PydanticValidationError
 
+from .models import MAX_SCHEDULE_INTERVAL_MINUTES, MIN_SCHEDULE_INTERVAL_MINUTES
 from .schema import format_validation_errors, validate_workflow_definition
 
 
@@ -23,6 +24,37 @@ class ManualRunForm(forms.Form):
             return validate_manual_run_input(raw)
         except ValidationError as exc:
             raise forms.ValidationError(exc.messages[0] if exc.messages else str(exc)) from exc
+
+
+class ScheduleForm(forms.Form):
+    """Interval schedule configuration for a workflow."""
+
+    enabled = forms.BooleanField(
+        required=False,
+        label="Enable schedule",
+        widget=forms.CheckboxInput(attrs={"class": "h-4 w-4 rounded border-slate-300"}),
+    )
+    interval_minutes = forms.IntegerField(
+        min_value=MIN_SCHEDULE_INTERVAL_MINUTES,
+        max_value=MAX_SCHEDULE_INTERVAL_MINUTES,
+        initial=60,
+        label="Interval (minutes)",
+        help_text=(
+            f"Minutes between runs (between {MIN_SCHEDULE_INTERVAL_MINUTES} and "
+            f"{MAX_SCHEDULE_INTERVAL_MINUTES})."
+        ),
+        widget=forms.NumberInput(
+            attrs={"min": MIN_SCHEDULE_INTERVAL_MINUTES, "max": MAX_SCHEDULE_INTERVAL_MINUTES}
+        ),
+        error_messages={
+            "min_value": (
+                f"Schedule interval must be at least {MIN_SCHEDULE_INTERVAL_MINUTES} minutes."
+            ),
+            "max_value": (
+                f"Schedule interval must be at most {MAX_SCHEDULE_INTERVAL_MINUTES} minutes."
+            ),
+        },
+    )
 
 
 class WorkflowCreateForm(forms.Form):

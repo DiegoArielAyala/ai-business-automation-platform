@@ -71,6 +71,41 @@
 
       <div class="card">
         <div class="flex items-center justify-between gap-4">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Schedule</p>
+            <p class="mt-2 text-sm text-slate-500">Run this workflow automatically at a fixed interval.</p>
+          </div>
+          <span class="rounded-full {% if schedule and schedule.enabled %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-600{% endif %} px-2.5 py-1 text-xs font-medium">
+            {% if schedule and schedule.enabled %}Enabled{% else %}Disabled{% endif %}
+          </span>
+        </div>
+        {% if workflow.is_active %}
+          <form method="post" action="{% url 'workflows:schedule' workflow.id %}" class="mt-4 space-y-4">
+            {% csrf_token %}
+            <label class="flex items-center gap-2 text-sm font-medium text-slate-700">
+              {{ schedule_form.enabled }}
+              {{ schedule_form.enabled.label }}
+            </label>
+            <div>
+              <label for="{{ schedule_form.interval_minutes.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">{{ schedule_form.interval_minutes.label }}</label>
+              {{ schedule_form.interval_minutes }}
+              <p class="mt-1.5 text-xs text-slate-500">{{ schedule_form.interval_minutes.help_text }}</p>
+            </div>
+            {% if schedule %}
+              <dl class="grid grid-cols-2 gap-3 text-xs text-slate-500">
+                <div><dt>Last run</dt><dd class="font-medium text-slate-700">{% if schedule.last_run_at %}{{ schedule.last_run_at|date:"Y-m-d H:i" }}{% else %}-{% endif %}</dd></div>
+                <div><dt>Next run</dt><dd class="font-medium text-slate-700">{% if schedule.next_run_at %}{{ schedule.next_run_at|date:"Y-m-d H:i" }}{% else %}-{% endif %}</dd></div>
+              </dl>
+            {% endif %}
+            <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-700">Save schedule</button>
+          </form>
+        {% else %}
+          <p class="mt-4 text-sm text-slate-500">This workflow is inactive; its schedule cannot be changed or executed.</p>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <div class="flex items-center justify-between gap-4">
           <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Definition</p>
           <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Immutable</span>
         </div>

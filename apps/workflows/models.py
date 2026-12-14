@@ -81,3 +81,41 @@ class WorkflowVersion(TenantModel):
 def _definition_checksum(definition: dict) -> str:
     canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+# Interval bounds for scheduled runs. The lower bound keeps a schedule from
+# turning into a run-per-second loop that burns AI quota and delivery traffic.
+MIN_SCHEDULE_INTERVAL_MINUTES = 5
+MAX_SCHEDULE_INTERVAL_MINUTES = 7 * 24 * 60  # one week
+
+
+class WorkflowSchedule(TenantModel):
+    """Interval-based periodic trigger for a workflow (phase 6, V1 scope)."""
+
+    workflow = models.OneToOneField(Workflow, on_delete=models.CASCADE, related_name="schedule")
+    enabled = models.BooleanField(default=False)
+    interval_minutes = models.PositiveIntegerField(default=60)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    next_run_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        state = "enabled" if self.enabled else "disabled"
+        return f"Schedule for {self.workflow.name} ({state}, {self.interval_minutes}m)"
+
+    def save(self, *args, **kwargs):
+        if self.workflow_id and self.workflow.organization_id != self.organization_id:
+            raise ValidationError(
+                "The schedule and its workflow must belong to the same organization."
+            )
+        if (
+            not MIN_SCHEDULE_INTERVAL_MINUTES
+            <= self.interval_minutes
+            <= (MAX_SCHEDULE_INTERVAL_MINUTES)
+        ):
+            raise ValidationError(
+                "Schedule interval must be between "
+                f"{MIN_SCHEDULE_INTERVAL_MINUTES} and {MAX_SCHEDULE_INTERVAL_MINUTES} minutes."
+            )
+        if not self.enabled:
+            self.next_run_at = None
+        super().save(*args, **kwargs)

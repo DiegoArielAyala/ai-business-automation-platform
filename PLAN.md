@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fase 5 completada y commiteada (`5b337b8`); Fase 4 pendiente solo del spike de Gemini; Fase 6 en curso (reintentos manuales entregados).** Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fase 5 completada y commiteada (`5b337b8`); Fase 4 pendiente solo del spike de Gemini; Fase 6 en curso (reintentos manuales y schedules entregados).** Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -205,7 +205,7 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 **Objetivo:** capacidades de producto posteriores a V1.
 
 - [x] Reintentos manuales desde UI.
-- [ ] Schedules.
+- [x] Schedules.
 - [ ] Ramificaciones/condiciones.
 - [ ] Canvas visual.
 - [ ] API pública/API keys.
@@ -223,6 +223,15 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - **Rollout:** migración aditiva `executions.0006`; sin cambios de comportamiento para runs existentes; visible solo en runs fallidos.
 
 **Pendiente de alcance antes de implementar:** schedules, ramificaciones/condiciones, canvas, API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
+
+**Notas de implementación — Schedules (2026-12-14):**
+- **Alcance:** `WorkflowSchedule` (one-to-one por workflow) con intervalo en minutos (5–10080), `enabled`, `last_run_at`/`next_run_at`. Se configura desde el detalle del workflow (`POST workflows:schedule`). El worker ejecuta el tick en `process_one_step` (sin proceso extra).
+- **Riesgos:** bucles que disparen runs continuos y consuman IA/entregas; runs duplicados por varios workers; runs de un workflow inactivo.
+- **Protecciones:** intervalo mínimo 5 min; tope de 10 schedules por tick; claim con `select_for_update(skip_locked)` re-verificado tras el lock y orden canónico de locks org → workflow → schedule (sin ciclos con `set_schedule`/`start_run`); runs `schedule` incluidos en los topes org y system (`ORG_RUNS_PER_MINUTE`, `SYSTEM_RUNS_PER_MINUTE`) — test incluido; si el tope salta, el schedule retrocede 60 s (`SCHEDULE_BACKOFF_SECONDS`) en vez de romper el worker; workflow inactivo ⇒ schedule deshabilitado; aislamiento por organización en el endpoint; los runs programados pasan por las cuotas/concurrencía/límites de tokens IA existentes.
+- **Tests:** `apps/workflows/tests/test_schedules.py` (10) y `apps/executions/tests/test_scheduler.py` (9), con `FakeAIProvider`.
+- **Rollout:** migraciones `workflows.0003` + `executions.0007` (choices); sin cambios para organizaciones sin schedules; ningún proveedor real involucrado.
+
+**Pendiente de alcance antes de implementar:** ramificaciones/condiciones, canvas, API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
 
 ## Prueba E2E mínima (definición)
 
@@ -263,4 +272,4 @@ Fase 5 commiteada (`5b337b8`). Fase 6 en curso. Queda:
 
 1. **Fase 4 (1/7):** spike de Gemini detrás de `AIProvider` — requiere API key y aprobación de la dependencia `google-genai`.
 2. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy.
-3. Fase 6: schedules (siguiente extensión), y después ramificaciones, canvas, API keys, billing/RAG.
+3. Fase 6: ramificaciones/condiciones (siguiente extensión), y después canvas, API keys, billing/RAG.

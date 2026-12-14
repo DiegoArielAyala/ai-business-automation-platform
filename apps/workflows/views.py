@@ -11,9 +11,9 @@ from django.views.decorators.http import require_POST
 from apps.executions.models import WorkflowRun
 from apps.executions.services import MAX_MANUAL_INPUT_BYTES, start_run, validate_manual_run_input
 
-from .forms import ManualRunForm, WorkflowCreateForm
-from .models import Workflow
-from .services import create_workflow_with_version, get_workflow
+from .forms import ManualRunForm, ScheduleForm, WorkflowCreateForm
+from .models import Workflow, WorkflowSchedule
+from .services import create_workflow_with_version, get_workflow, set_schedule
 
 
 def _require_organization(request):
@@ -67,6 +67,24 @@ def workflow_create(request):
     )
 
 
+def _detail_context(organization, workflow):
+    """Shared context for the workflow detail template."""
+    schedule = WorkflowSchedule.objects.filter(workflow=workflow).first()
+    return {
+        "organization": organization,
+        "workflow": workflow,
+        "version": workflow.versions.first(),
+        "run_form": ManualRunForm(),
+        "schedule": schedule,
+        "schedule_form": ScheduleForm(
+            initial={
+                "enabled": bool(schedule and schedule.enabled),
+                "interval_minutes": schedule.interval_minutes if schedule else 60,
+            }
+        ),
+    }
+
+
 @login_required
 def workflow_detail(request, workflow_id):
     organization = _require_organization(request)
@@ -77,18 +95,43 @@ def workflow_detail(request, workflow_id):
     if workflow is None:
         raise Http404("Workflow not found.")
 
-    version = workflow.versions.first()
-    run_form = ManualRunForm()
-    return render(
-        request,
-        "workflows/detail.html",
-        {
-            "organization": organization,
-            "workflow": workflow,
-            "version": version,
-            "run_form": run_form,
-        },
+    return render(request, "workflows/detail.html", _detail_context(organization, workflow))
+
+
+@login_required
+@require_POST
+def workflow_schedule(request, workflow_id):
+    """Enable, update or disable the interval schedule of an active workflow."""
+    organization = _require_organization(request)
+    if organization is None:
+        return redirect("core:dashboard")
+
+    workflow = get_workflow(organization=organization, workflow_id=workflow_id)
+    if workflow is None or not workflow.is_active:
+        raise Http404("Workflow not found.")
+
+    form = ScheduleForm(request.POST)
+    if not form.is_valid():
+        errors = "; ".join(
+            message for field_errors in form.errors.values() for message in field_errors
+        )
+        messages.error(request, errors or "Invalid schedule.")
+        return redirect("workflows:detail", workflow_id=workflow.id)
+
+    schedule = set_schedule(
+        organization=organization,
+        workflow_id=workflow.id,
+        enabled=form.cleaned_data["enabled"],
+        interval_minutes=form.cleaned_data["interval_minutes"],
     )
+    if schedule is None:
+        raise Http404("Workflow not found.")
+
+    messages.success(
+        request,
+        "Schedule enabled." if schedule.enabled else "Schedule disabled.",
+    )
+    return redirect("workflows:detail", workflow_id=workflow.id)
 
 
 @login_required
@@ -104,18 +147,9 @@ def workflow_run(request, workflow_id):
 
     form = ManualRunForm(request.POST)
     if not form.is_valid():
-        version = workflow.versions.first()
-        return render(
-            request,
-            "workflows/detail.html",
-            {
-                "organization": organization,
-                "workflow": workflow,
-                "version": version,
-                "run_form": form,
-            },
-            status=200,
-        )
+        context = _detail_context(organization, workflow)
+        context["run_form"] = form
+        return render(request, "workflows/detail.html", context, status=200)
 
     try:
         run = start_run(
@@ -126,18 +160,9 @@ def workflow_run(request, workflow_id):
         )
     except ValidationError as exc:
         form.add_error(None, exc)
-        version = workflow.versions.first()
-        return render(
-            request,
-            "workflows/detail.html",
-            {
-                "organization": organization,
-                "workflow": workflow,
-                "version": version,
-                "run_form": form,
-            },
-            status=200,
-        )
+        context = _detail_context(organization, workflow)
+        context["run_form"] = form
+        return render(request, "workflows/detail.html", context, status=200)
 
     if run is None:
         raise Http404("Workflow not found.")

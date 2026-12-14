@@ -2,7 +2,7 @@
 
 A SaaS platform to automate business processes with integrations, workflows, and AI.
 
-> Status: Phases 1-5 complete in code (foundation, workflows, execution engine, AI controls, hardening/deploy). Not deployed yet. The first vertical will be lead triage. Gemini integration (phase 4 spike) is pending an API key.
+> Status: Phases 1-5 complete in code (foundation, workflows, execution engine, AI controls, hardening/deploy) and committed. Phase 6 in progress (manual retries, interval schedules). Not deployed yet. The first vertical will be lead triage. Gemini integration (phase 4 spike) is pending an API key.
 
 ## What it does (V1)
 
@@ -24,6 +24,8 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Provider-agnostic AI layer with a deterministic `FakeAIProvider`; Gemini is planned behind the same interface.
 - Health endpoint at `/health/`, structured JSON logs in production.
 - Data retention (`purge_old_runs`) and auth rate limiting (login/signup).
+- Manual retry of failed runs (requeues only the failed steps, org-scoped with per-run and per-minute limits).
+- Interval schedules per workflow, created by the worker loop with `SKIP LOCKED` claim and rate-limit backoff.
 - Post-deploy smoke test (`manage.py smoke_test`) with synthetic data.
 - Portable Docker deploy (web + worker + Postgres + Caddy/TLS); runbook in `docs/deploy.md`.
 - Minimal responsive UI with Tailwind CSS.

@@ -11,6 +11,7 @@ class WorkflowRun(TenantModel):
     class Trigger(models.TextChoices):
         MANUAL = "manual", "Manual"
         WEBHOOK = "webhook", "Webhook"
+        SCHEDULE = "schedule", "Schedule"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"

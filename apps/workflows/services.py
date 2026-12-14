@@ -1,7 +1,17 @@
+from datetime import timedelta
+
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max
+from django.utils import timezone
 
-from .models import Workflow, WorkflowVersion
+from .models import (
+    MAX_SCHEDULE_INTERVAL_MINUTES,
+    MIN_SCHEDULE_INTERVAL_MINUTES,
+    Workflow,
+    WorkflowSchedule,
+    WorkflowVersion,
+)
 
 
 def get_workflow(*, organization, workflow_id):
@@ -60,3 +70,44 @@ def create_workflow_version(*, organization, workflow_id, definition):
     )
     version.save()
     return version
+
+
+@transaction.atomic
+def set_schedule(*, organization, workflow_id, enabled, interval_minutes):
+    """Enable, update or disable the interval schedule of a workflow.
+
+    Returns ``None`` when the workflow belongs to another organization, so a
+    caller cannot configure foreign data. The workflow row is locked with the
+    same organization → workflow order used everywhere else.
+    """
+    workflow = (
+        Workflow.objects.for_organization(organization)
+        .select_for_update()
+        .filter(pk=workflow_id)
+        .first()
+    )
+    if workflow is None:
+        return None
+
+    interval = int(interval_minutes)
+    if not MIN_SCHEDULE_INTERVAL_MINUTES <= interval <= MAX_SCHEDULE_INTERVAL_MINUTES:
+        raise ValidationError(
+            f"Schedule interval must be between {MIN_SCHEDULE_INTERVAL_MINUTES} "
+            f"and {MAX_SCHEDULE_INTERVAL_MINUTES} minutes."
+        )
+
+    schedule = WorkflowSchedule.objects.select_for_update().filter(workflow=workflow).first()
+    if schedule is None:
+        schedule = WorkflowSchedule(
+            organization=organization, workflow=workflow, interval_minutes=interval
+        )
+    else:
+        schedule.interval_minutes = interval
+
+    schedule.enabled = bool(enabled)
+    if schedule.enabled:
+        # First execution happens one interval from now, so enabling a schedule
+        # never fires an unexpected run immediately.
+        schedule.next_run_at = timezone.now() + timedelta(minutes=interval)
+    schedule.save()
+    return schedule
