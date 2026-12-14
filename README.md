@@ -2,7 +2,7 @@
 
 A SaaS platform to automate business processes with integrations, workflows, and AI.
 
-> Status: Phases 1-5 complete in code (foundation, workflows, execution engine, AI controls, hardening/deploy) and committed. Phase 6 in progress (manual retries, interval schedules). Not deployed yet. The first vertical will be lead triage. Gemini integration (phase 4 spike) is pending an API key.
+> Status: Phases 1-5 complete in code (foundation, workflows, execution engine, AI controls, hardening/deploy) and committed. Phase 4 closed (Gemini behind `AIProvider` + manual smoke test) and phase 6 in progress (manual retries, interval schedules). Not deployed yet. The first vertical will be lead triage.
 
 ## What it does (V1)
 
@@ -21,7 +21,7 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Workflow list and read-only detail views showing the stored definition.
 - Execution records pinned to the exact workflow version, with one row per step.
 - PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, leases with crash recovery, fencing tokens, AI execution, Slack/HTTP delivery, and exponential-backoff retries.
-- Provider-agnostic AI layer with a deterministic `FakeAIProvider`; Gemini is planned behind the same interface.
+- Provider-agnostic AI layer with a deterministic `FakeAIProvider`; `GeminiAIProvider` behind the same interface, off by default and enabled only with `AI_PROVIDER=gemini` plus `GEMINI_API_KEY`.
 - Health endpoint at `/health/`, structured JSON logs in production.
 - Data retention (`purge_old_runs`) and auth rate limiting (login/signup).
 - Manual retry of failed runs (requeues only the failed steps, org-scoped with per-run and per-minute limits).
@@ -148,9 +148,22 @@ Every HTTP/Slack URL is validated twice: when the workflow version is saved and 
 The execution code depends on a small provider interface, not on a vendor SDK.
 
 - `FakeAIProvider` is the default for tests and local development. It is deterministic, free, and requires no key.
-- `GeminiProvider` is the next candidate for the public demo (free tier), added behind the same interface.
-- The provider is selected with `AI_PROVIDER` (`fake` by default).
+- `GeminiAIProvider` is the real adapter (Google Gen AI SDK, `google-genai`). It is registered in the same registry and never reachable unless `AI_PROVIDER=gemini` **and** `GEMINI_API_KEY` are set; without a key it raises `ImproperlyConfigured`.
+- Configuration lives in `.env` (loaded by settings; real environment variables always win): `AI_PROVIDER`, `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
+- Requests use JSON response mode, the shared input/output/timeout limits, and one repair attempt when a reply is not a valid JSON object (ADR 0006).
+- Vendor errors are bounded and redacted: the API key never appears in logs, responses, or usage records.
 - No local model runtime is required.
+
+### Manual smoke test (real provider)
+
+One real call with synthetic data and small limits, run by hand (never by CI):
+
+```bash
+python manage.py ai_smoke                          # defaults: GEMINI_MODEL, 200 output tokens
+python manage.py ai_smoke --max-output-tokens 120  # stricter cap
+```
+
+It prints the parsed output plus provider/model/tokens/latency, exits non-zero on failure, and never prints the key. Local development keeps `AI_PROVIDER=fake`, so normal `make test` and `make run` never spend quota.
 
 ### AI consumption controls
 

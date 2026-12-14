@@ -30,9 +30,12 @@ Configuración 100% por variables de entorno. Ningún secreto vive en el repo.
    defecto = **fail closed**: ningún delivery sale del servidor. Para Slack:
    `OUTBOUND_ALLOWED_HOSTS=hooks.slack.com`. Nunca permitas rangos privados.
 3. **Proveedor IA.** `AI_PROVIDER=fake` por defecto (gratis, determinista).
-   Un proveedor real solo con configuración explícita y cuotas ajustadas.
-4. **Rate limits.** Revisa `AUTH_*`, `*_RUNS_PER_MINUTE` y `AI_*` en
-   `.env.example`. Los defaults son conservadores para una demo.
+   Un proveedor real solo con configuración explícita:
+   `AI_PROVIDER=gemini` + `GEMINI_API_KEY` (+ `GEMINI_MODEL`, default
+   `gemini-3.5-flash-lite`). Verifícalo con `python manage.py ai_smoke`
+   (una llamada real con datos sintéticos y límites bajos).
+4. **Rate limits.** Revisa `AUTH_*`, `*_RUNS_PER_MINUTE`, `RUN_RETRIES_PER_MINUTE`
+   y `AI_*` en `.env.example`. Los defaults son conservadores para una demo.
 
 ## Deploy
 
@@ -158,5 +161,7 @@ Todas documentadas en `.env.example`. Las críticas:
 | `POSTGRES_PASSWORD` | Obligatoria, aleatoria |
 | `OUTBOUND_ALLOWED_HOSTS` | `hooks.slack.com,...` (vacío = sin entregas) |
 | `AI_PROVIDER` | `fake` salvo que actives un proveedor real |
+| `GEMINI_API_KEY` | Obligatoria si `AI_PROVIDER=gemini`; solo por entorno, nunca en el repo |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` (free tier) |
 | `TRUST_X_FORWARDED_FOR` | `True` (ya en production settings) |
 | `RUN_RETENTION_DAYS` | `30` (o el que definas) |

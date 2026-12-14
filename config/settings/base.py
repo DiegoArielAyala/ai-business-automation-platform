@@ -14,6 +14,13 @@ env = environ.Env(
     DJANGO_SECRET_KEY=(str, "dev-only-change-me"),
 )
 
+# Local `.env` support (copied from `.env.example` by `make setup`). Values are
+# only read when the variable is not already set, so real environment variables
+# used in deploy/CI always take precedence. The file itself is gitignored.
+_env_file = BASE_DIR / ".env"
+if _env_file.exists():
+    env.read_env(_env_file)
+
 DJANGO_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -93,6 +100,10 @@ AUTH_USER_MODEL = "accounts.User"
 
 # AI. "fake" keeps tests and local development deterministic and free.
 AI_PROVIDER = env("AI_PROVIDER", default="fake")
+# Real provider (phase 4). Used only when AI_PROVIDER=gemini, and the key must
+# be present in the environment (never in the repo).
+GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
+GEMINI_MODEL = env("GEMINI_MODEL", default="gemini-3.5-flash-lite")
 AI_MAX_INPUT_CHARS = env.int("AI_MAX_INPUT_CHARS", default=4000)
 AI_MAX_OUTPUT_TOKENS = env.int("AI_MAX_OUTPUT_TOKENS", default=500)
 AI_ORG_DAILY_RUN_LIMIT = env.int("AI_ORG_DAILY_RUN_LIMIT", default=100)

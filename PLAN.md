@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fase 5 completada y commiteada (`5b337b8`); Fase 4 pendiente solo del spike de Gemini; Fase 6 en curso (reintentos manuales y schedules entregados).** Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales y schedules entregados).** Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -33,7 +33,7 @@ Caso de uso inicial: **triage de leads**.
 | Triggers V1 | Webhook + ejecución manual |
 | Integraciones V1 | HTTP genérico + Slack Incoming Webhook |
 | IA | Salida estructurada validada; interfaz `AIProvider` |
-| Proveedor IA | `FakeAIProvider` por defecto en tests/dev; Gemini candidato para demo (evaluar en fase 4); Ollama descartado del proyecto |
+| Proveedor IA | `FakeAIProvider` por defecto en tests/dev; `GeminiAIProvider` implementado en fase 4 (free tier, apagado salvo `AI_PROVIDER=gemini` + key); Ollama descartado del proyecto |
 | Despliegue | Local-first ahora; portable a demo pública después |
 | Presupuesto | ~0 € en desarrollo |
 
@@ -154,25 +154,39 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 
 **Evidencia:** commits `d67a86e`, `4209abd`, `737f48f`, `1e28db0`, `e6bd5d5` + cierre de límites de almacenamiento/higiene de logs (post-`e6bd5d5`).
 
-### Fase 4 — IA + conectores + trigger real 🚧
+### Fase 4 — IA + conectores + trigger real ✅
 
 **Objetivo:** cerrar el flujo end-to-end de lead triage.
 
 - [x] Diseñar/implementar controles de consumo IA antes de habilitar Gemini (tokens, cuotas org/usuario, límite global, concurrencia, timeout).
 - [x] Implementar `AIUsageRecord` (u equivalente) y validaciones previas a la llamada al proveedor.
-- [ ] Spike/evaluación de Gemini detrás de `AIProvider` (sin acoplar dominio al SDK). *Pendiente de API key y aprobación de dependencia `google-genai`.*
+- [x] Spike/evaluación de Gemini detrás de `AIProvider` (sin acoplar dominio al SDK). *Dependencia `google-genai` aprobada e instalada (3.9.0).*
 - [x] Configuración segura de credenciales/secrets por entorno; proveedor real apagado por defecto.
 - [x] Webhook autenticado (token por workflow/trigger), validación de payload y auditoría mínima.
 - [x] Flujo E2E: webhook/manual → run → AI → Slack/HTTP → historial visible.
 - [x] Pruebas de integración con adaptadores falsos y pruebas de límites/cuotas.
 
 **Criterios de aceptación**
-- [ ] Gemini (si se habilita) solo funciona detrás de `AIProvider` y con configuración explícita.
+- [x] Gemini (si se habilita) solo funciona detrás de `AIProvider` y con configuración explícita.
 - [x] Ninguna llamada real a IA se ejecuta si falta cuota, excede límites de entrada/salida o supera concurrencia permitida.
 - [x] El uso de IA queda registrado con organización, workflow/run, proveedor/modelo y métricas disponibles.
 - [x] El flujo E2E completo pasa en test/CI usando `FakeAIProvider` y entregas fake.
-- [ ] Existe un smoke test manual/documentado para proveedor real con datos sintéticos y límites bajos.
-- [ ] Los errores de proveedor/cuota son visibles y seguros (sin filtrar secretos).
+- [x] Existe un smoke test manual/documentado para proveedor real con datos sintéticos y límites bajos.
+- [x] Los errores de proveedor/cuota son visibles y seguros (sin filtrar secretos).
+
+**Notas de implementación — Gemini (2026-12-14):**
+- **Dependencia:** `google-genai>=3.0,<4.0` (3.9.0) aprobada por el dueño del proyecto e instalada con `uv add`.
+- **Adapter:** `GeminiAIProvider` en `apps/ai/providers.py`, registrado en el mismo registry. Se construye solo con `AI_PROVIDER=gemini` + `GEMINI_API_KEY`; sin key levanta `ImproperlyConfigured`. El SDK se importa de forma perezosa (los procesos que usan `fake` no lo cargan) y el cliente se cachea por key.
+- **Request:** prompt + payload JSON de entrada, `response_mime_type=application/json`, `max_output_tokens` y `temperature` desde `AIRequest`, timeout por llamada vía `HttpOptions.timeout` (además del watchdog del worker).
+- **Respuesta:** JSON parseado a dict (tolera fences markdown); si no es objeto JSON se hace **un único intento de reparación** con prompt acotado (ADR 0006) y luego falla; uso contado con `prompt_token_count` + `candidates_token_count` + `thoughts_token_count`.
+- **Errores:** `AIProviderError` acotado a 500 chars y con la key redactada (`redact_secrets`, además de patrones `AIza…`/`AQ.…`); el comando `ai_smoke` también redacta antes de mostrar el error.
+- **Config:** `.env.example` documenta `GEMINI_API_KEY` y `GEMINI_MODEL` (default `gemini-3.5-flash-lite`, único free-tier estable probado: `gemini-2.5-flash` devuelve 404 para cuentas nuevas y `gemini-3.5-flash` respondió 503 por demanda).
+- **Fix de entorno:** `config/settings/base.py` ahora carga `.env` con `environ.Env.read_env()` **solo si la variable no existe ya** (las env vars reales de deploy/CI tienen prioridad). Antes `.env` se copiaba con `make setup` pero nada lo leía.
+- **Smoke:** `manage.py ai_smoke [--model] [--max-output-tokens ≤500] [--timeout ≤60]` — una sola llamada real con lead sintético, imprime output/tokens/latencia, sale ≠0 si falla, nunca imprime la key. Documentado en README.
+- **Evidencia real:** `ai_smoke` ejecutado contra `gemini-3.5-flash-lite` → `{"category": "warm", ...}`, 112 input / 25 output tokens, ~2 s.
+- **Tests nuevos:** `apps/ai/tests/test_gemini_provider.py` (23) y `apps/ai/tests/test_ai_smoke_command.py` (5), todos con cliente stub (sin red, sin consumo de cuota).
+
+**Deuda conocida:** el ADR 0006 menciona “reparación con prompt” (implementada, ver arriba) y “coste estimado por llamada”; el costo estimado sigue sin calcularse (solo se guardan tokens reales).
 
 ### Fase 5 — Endurecimiento y demo ✅
 
@@ -268,8 +282,8 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 
 ## Próximo paso propuesto
 
-Fase 5 commiteada (`5b337b8`). Fase 6 en curso. Queda:
+Fases 1-5 y 4 cerradas. Fase 6 en curso. Queda:
 
-1. **Fase 4 (1/7):** spike de Gemini detrás de `AIProvider` — requiere API key y aprobación de la dependencia `google-genai`.
-2. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy.
-3. Fase 6: ramificaciones/condiciones (siguiente extensión), y después canvas, API keys, billing/RAG.
+1. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy (y `ai_smoke` contra Gemini si se usa el proveedor real).
+2. Fase 6: ramificaciones/condiciones (siguiente extensión), y después canvas, API keys, billing/RAG.
+3. Deuda: costo estimado por llamada IA (ADR 0006) y, opcional, E2E completo con proveedor real en un entorno de demo.

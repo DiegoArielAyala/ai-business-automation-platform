@@ -12,6 +12,7 @@ license = "MIT"
 dependencies = [
     "django>=5.2,<6.0",
     "django-environ>=0.12,<1.0",
+    "google-genai>=3.0,<4.0",
     "gunicorn>=23.0,<24.0",
     "psycopg[binary]>=3.2,<4.0",
     "pydantic>=2.9,<3.0",
