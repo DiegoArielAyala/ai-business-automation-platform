@@ -5,12 +5,14 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
+from django.utils.safestring import mark_safe
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from apps.executions.models import WorkflowRun
 from apps.executions.services import MAX_MANUAL_INPUT_BYTES, start_run, validate_manual_run_input
 
+from .canvas import render_workflow_canvas
 from .forms import ManualRunForm, ScheduleForm, WorkflowCreateForm
 from .models import Workflow, WorkflowSchedule
 from .services import create_workflow_with_version, get_workflow, set_schedule
@@ -96,6 +98,52 @@ def workflow_detail(request, workflow_id):
         raise Http404("Workflow not found.")
 
     return render(request, "workflows/detail.html", _detail_context(organization, workflow))
+
+
+@login_required
+def workflow_canvas(request, workflow_id):
+    """Read-only visual graph of one workflow version.
+
+    The definition is rendered to SVG on the server: every user-controlled
+    string is escaped inside the renderer, so the markup can be handed to the
+    template as trusted. Version lookup stays inside the organization, and an
+    unknown or non-numeric ``?version=`` is a 404 rather than a silent fallback.
+    """
+    organization = _require_organization(request)
+    if organization is None:
+        return redirect("core:dashboard")
+
+    workflow = get_workflow(organization=organization, workflow_id=workflow_id)
+    if workflow is None:
+        raise Http404("Workflow not found.")
+
+    versions = workflow.versions.all()
+    requested = request.GET.get("version")
+
+    version = None
+    if requested is None:
+        version = versions.first()  # ordering: -version_number (latest)
+    else:
+        if not requested.isdigit():
+            raise Http404("Workflow version not found.")
+        version = versions.filter(version_number=int(requested)).first()
+        if version is None:
+            raise Http404("Workflow version not found.")
+
+    svg = render_workflow_canvas(version.definition) if version is not None else ""
+
+    return render(
+        request,
+        "workflows/canvas.html",
+        {
+            "organization": organization,
+            "workflow": workflow,
+            "version": version,
+            "versions": versions,
+            "selected_version": version.version_number if version else None,
+            "svg": mark_safe(svg),  # safe: renderer escapes all user input
+        },
+    )
 
 
 @login_required

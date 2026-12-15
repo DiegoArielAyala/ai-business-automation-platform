@@ -13,6 +13,7 @@ Short, immutable records of the decisions that shape the platform. Each ADR expl
 | [0007](0007-local-first-deployment.md) | Local-first development with a portable deployment path | Accepted |
 | [0008](0008-outbound-url-validation.md) | Outbound URL validation with per-environment allowlist | Accepted |
 | [0009](0009-deployment-target.md) | Deployment target for the public demo (Oracle Cloud Always Free) | Accepted |
+| [0010](0010-read-only-workflow-canvas-svg.md) | Read-only workflow canvas rendered as server-side SVG | Accepted |
 
 ## Conventions
 

@@ -10,6 +10,7 @@
     {% endif %}
   </div>
   <div class="flex items-center gap-3">
+    <a href="{% url 'workflows:canvas' workflow.id %}" class="text-sm text-slate-500 transition hover:text-slate-900">Canvas</a>
     <a href="{% url 'executions:list' %}?workflow_id={{ workflow.id }}" class="text-sm text-slate-500 transition hover:text-slate-900">Executions</a>
     <a href="{% url 'workflows:list' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
   </div>

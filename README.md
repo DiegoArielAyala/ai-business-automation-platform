@@ -27,6 +27,7 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Manual retry of failed runs (requeues only the failed steps, org-scoped with per-run and per-minute limits).
 - Interval schedules per workflow, created by the worker loop with `SKIP LOCKED` claim and rate-limit backoff.
 - Conditional steps: any step can declare a bounded `when` condition (dot path over run input or previous step outputs, fixed operators); the worker skips the step when it does not hold, and a skipped AI step never calls the provider or consumes quota.
+- Read-only visual canvas (`workflows/<id>/canvas/`) that renders a published version as server-side SVG: one node per step with type, detail and conditions, plus a version selector.
 - Post-deploy smoke test (`manage.py smoke_test`) with synthetic data.
 - Portable Docker deploy (web + worker + Postgres + Caddy/TLS); runbook in `docs/deploy.md`.
 - Minimal responsive UI with Tailwind CSS.

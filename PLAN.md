@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules y ramificaciones/condiciones entregados).** Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules, ramificaciones/condiciones y canvas visual entregados).** Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -222,7 +222,7 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - [x] Reintentos manuales desde UI.
 - [x] Schedules.
 - [x] Ramificaciones/condiciones.
-- [ ] Canvas visual.
+- [x] Canvas visual.
 - [ ] API pública/API keys.
 - [ ] Billing/roles avanzados/RAG.
 
@@ -257,6 +257,16 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - **Rollout:** sin migraciones ni endpoints nuevos; definiciones/versiones existentes sin `when` se comportan igual; sin cambios de aislamiento, rate limits ni cuotas. Limitación documentada: el formulario sigue siendo de 2 pasos (condiciona el paso de acción); `when` en cualquier step queda soportado por schema/worker para canvas/API.
 
 **Pendiente de alcance antes de implementar:** canvas, API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
+
+**Notas de implementación — Canvas visual (2026-12-15):**
+- **Alcance:** página de solo lectura `workflows/<id>/canvas/` que dibuja la definición de una `WorkflowVersion` como SVG generado en servidor (`apps/workflows/canvas.py`, función pura `render_workflow_canvas`). Un nodo por paso (tipo + detalle + condiciones), flechas de conexión, selectores de versión (`?version=N`, por defecto la última; no numérico o inexistente → 404) y enlace desde el detalle. Sin edición: publicar sigue siendo el formulario lineal.
+- **Tecnología:** SVG en Python + HTML escapado, sin JavaScript, sin dependencias nuevas, sin build de JS (ver **ADR 0010**). Los atributos del SVG son inline (no clases Tailwind), porque el CSS compilado no escanea markup generado en runtime.
+- **Riesgos:** inyección de contenido del usuario en el SVG (nombres/prompt/URLs/condiciones); 500 ante una fila `definition` malformada; render incorrecto con textos largos o 25 pasos; fuga de datos entre organizaciones.
+- **Protecciones:** todo texto de usuario pasa por `html.escape` en un único punto (el renderizador) y solo ese resultado se marca seguro en la vista; lectura defensiva con `.get` (una definición inválida dibuja un grafo parcial, no rompe la página); lookup de workflow y versión siempre dentro de la organización (`get_workflow`), versión desconocida → 404; sin endpoints de escritura, sin consultas nuevas relevantes, sin consumo de IA ni egreso.
+- **Tests (23):** `apps/workflows/tests/test_canvas.py` — renderizador (nodos por tipo, etiquetas, condiciones, truncado, 25 pasos, tolerancia a filas malformadas, XML bien formado, crecimiento del lienzo, escape de `<script>`), vista (auth, membresía sin org → dashboard, aislamiento cross-org 404, selección de versión, versión no numérica/desconocida → 404, sin versiones, escape end-to-end, enlace desde el detalle).
+- **Rollout:** sin migraciones, sin endpoints de escritura, sin cambios de comportamiento existentes; la página es aditiva y solo lectura. `make css` recompilado por las clases nuevas del template.
+
+**Pendiente de alcance antes de implementar:** API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
 
 ## Prueba E2E mínima (definición)
 
@@ -296,5 +306,5 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 Fases 1-5 y 4 cerradas. Fase 6 en curso. Queda:
 
 1. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy (y `ai_smoke` contra Gemini si se usa el proveedor real).
-2. Fase 6: canvas visual (siguiente extensión), y después API keys, billing/RAG.
+2. Fase 6: API keys y después billing/RAG (el canvas visual ya está entregado).
 3. Deuda: costo estimado por llamada IA (ADR 0006) y, opcional, E2E completo con proveedor real en un entorno de demo.
