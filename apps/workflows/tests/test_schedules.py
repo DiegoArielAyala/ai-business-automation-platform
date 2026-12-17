@@ -5,6 +5,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.accounts.models import Membership
 from apps.accounts.tests.factories import MembershipFactory, OrganizationFactory
 from apps.workflows.models import WorkflowSchedule
 from apps.workflows.services import create_workflow_version, set_schedule
@@ -94,9 +95,9 @@ def test_set_schedule_rejects_intervals_outside_the_allowed_range():
 
 
 def test_set_schedule_returns_none_for_a_foreign_workflow():
-    foreign = MembershipFactory()
+    foreign = MembershipFactory(role=Membership.Role.OWNER)
     foreign_workflow = _make_workflow(foreign.organization)
-    own = MembershipFactory()
+    own = MembershipFactory(role=Membership.Role.OWNER)
 
     result = set_schedule(
         organization=own.organization,
@@ -113,7 +114,7 @@ def test_set_schedule_returns_none_for_a_foreign_workflow():
 
 
 def _client_with_workflow(*, active=True):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     workflow = _make_workflow(membership.organization, active=active)
     client = Client()
     client.force_login(membership.user)
@@ -136,9 +137,9 @@ def test_schedule_view_rejects_get_requests():
 
 
 def test_schedule_view_is_scoped_to_the_active_organization():
-    foreign = MembershipFactory()
+    foreign = MembershipFactory(role=Membership.Role.OWNER)
     foreign_workflow = _make_workflow(foreign.organization)
-    own = MembershipFactory()
+    own = MembershipFactory(role=Membership.Role.OWNER)
     client = Client()
     client.force_login(own.user)
 

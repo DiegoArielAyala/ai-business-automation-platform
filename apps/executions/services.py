@@ -14,6 +14,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.accounts.models import Organization
+from apps.accounts.plans import get_limit
 from apps.ai.providers import AIProviderError, AIRequest, get_ai_provider
 from apps.workflows.models import Workflow, WorkflowSchedule
 from apps.workflows.schema import StepType, evaluate_conditions
@@ -174,7 +175,7 @@ def start_run(
                 if trigger == WorkflowRun.Trigger.MANUAL
                 else WEBHOOK_RUNS_PER_MINUTE
             )
-            workflow_limit = int(getattr(settings, setting_name, default_limit))
+            workflow_limit = get_limit(setting_name, organization, default=default_limit)
             workflow_count = WorkflowRun.objects.filter(
                 organization=organization,
                 workflow=workflow,
@@ -187,7 +188,7 @@ def start_run(
                 )
 
         elif trigger == WorkflowRun.Trigger.API:
-            api_limit = int(getattr(settings, "API_RUNS_PER_MINUTE", API_RUNS_PER_MINUTE))
+            api_limit = get_limit("API_RUNS_PER_MINUTE", organization, default=API_RUNS_PER_MINUTE)
             # 0 disables the per-workflow API top; the organization and system
             # caps still apply, so disabling it never opens an unlimited path.
             if api_limit > 0:
@@ -203,7 +204,7 @@ def start_run(
                     )
 
         # Org-wide top: manual, webhook, scheduled and API runs across every workflow.
-        org_limit = int(settings.ORG_RUNS_PER_MINUTE)
+        org_limit = get_limit("ORG_RUNS_PER_MINUTE", organization)
         org_count = WorkflowRun.objects.filter(
             organization=organization,
             trigger__in=list(rate_limited_triggers),
@@ -283,7 +284,7 @@ def retry_run(*, organization, run_id):
             f"Retry limit reached: a run can be retried at most {MAX_RUN_RETRIES} times."
         )
 
-    limit = int(getattr(settings, "RUN_RETRIES_PER_MINUTE", 5))
+    limit = get_limit("RUN_RETRIES_PER_MINUTE", organization, default=5)
     if limit > 0:
         window_start = now - timedelta(minutes=1)
         recent_retries = WorkflowRun.objects.filter(
@@ -527,7 +528,7 @@ def _reserve_ai_usage(step, provider, request: AIRequest, now):
         .distinct()
         .count()
     )
-    if org_ai_runs >= int(settings.AI_ORG_DAILY_RUN_LIMIT):
+    if org_ai_runs >= get_limit("AI_ORG_DAILY_RUN_LIMIT", step.organization):
         AIUsageRecord.objects.create(
             organization=step.organization,
             run=step.run,
@@ -553,7 +554,7 @@ def _reserve_ai_usage(step, provider, request: AIRequest, now):
         ).values_list("total_tokens", flat=True)
     )
 
-    if org_tokens + total_estimate > int(settings.AI_ORG_DAILY_TOKEN_LIMIT):
+    if org_tokens + total_estimate > get_limit("AI_ORG_DAILY_TOKEN_LIMIT", step.organization):
         AIUsageRecord.objects.create(
             organization=step.organization,
             run=step.run,
@@ -588,7 +589,7 @@ def _reserve_ai_usage(step, provider, request: AIRequest, now):
         .exclude(pk=step.pk)
         .count()
     )
-    if running_ai >= int(settings.AI_ORG_CONCURRENCY_LIMIT):
+    if running_ai >= get_limit("AI_ORG_CONCURRENCY_LIMIT", step.organization):
         AIUsageRecord.objects.create(
             organization=step.organization,
             run=step.run,

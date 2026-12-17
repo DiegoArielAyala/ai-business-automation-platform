@@ -26,6 +26,7 @@ from apps.accounts.ratelimit import (
     get_client_ip,
     record_api_auth_failure,
 )
+from apps.core.permissions import owner_required
 from apps.executions.models import WorkflowRun
 from apps.executions.services import (
     MAX_MANUAL_INPUT_BYTES,
@@ -269,6 +270,7 @@ def run_detail(request, run_id):
 
 @login_required
 @require_http_methods(["GET", "POST"])
+@owner_required
 def api_keys(request):
     """Create and revoke API keys for the active organization.
 

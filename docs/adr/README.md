@@ -15,6 +15,7 @@ Short, immutable records of the decisions that shape the platform. Each ADR expl
 | [0009](0009-deployment-target.md) | Deployment target for the public demo (Oracle Cloud Always Free) | Accepted |
 | [0010](0010-read-only-workflow-canvas-svg.md) | Read-only workflow canvas rendered as server-side SVG | Accepted |
 | [0011](0011-public-api-hashed-api-keys.md) | Public API authenticated with hashed API keys | Accepted |
+| [0012](0012-role-enforcement-and-plan-limits.md) | Role enforcement and plan-based limits without a payment provider | Accepted |
 
 ## Conventions
 

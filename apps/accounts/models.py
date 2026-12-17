@@ -54,8 +54,15 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
 
 
 class Organization(TimeStampedModel):
+    class Plan(models.TextChoices):
+        FREE = "free", "Free"
+        PRO = "pro", "Pro"
+
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=255, unique=True)
+    # No payment provider in V1: the plan is assigned by an operator (admin) and
+    # selects which limits apply. See apps.accounts.plans.
+    plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.FREE)
 
     class Meta:
         ordering = ["name"]
@@ -104,6 +111,54 @@ class Membership(TimeStampedModel):
 
     def __str__(self):
         return f"{self.user_id}:{self.organization_id} ({self.role})"
+
+
+class MembershipInvitation(TimeStampedModel):
+    """A single-use, expiring link that adds a user to an organization.
+
+    The token is generated server-side with ``secrets`` and is rendered exactly
+    once, in the response that creates it (the same pattern used for API keys),
+    because there is no email provider in V1. Revoking or accepting the
+    invitation is always scoped to the organization that issued it.
+    """
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="invitations"
+    )
+    email = models.EmailField()
+    token = models.CharField(max_length=64, unique=True)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="sent_invitations",
+    )
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    objects = TenantQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["token"], name="invitation_token_idx")]
+
+    def __str__(self):
+        return f"{self.email}:{self.organization_id}"
+
+    @property
+    def status(self) -> str:
+        if self.accepted_at is not None:
+            return "accepted"
+        if self.revoked_at is not None:
+            return "revoked"
+        if self.expires_at <= timezone.now():
+            return "expired"
+        return "pending"
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status == "pending"
 
 
 class AuthAttempt(TimeStampedModel):

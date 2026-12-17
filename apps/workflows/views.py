@@ -9,6 +9,7 @@ from django.utils.safestring import mark_safe
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from apps.core.permissions import owner_required
 from apps.executions.models import WorkflowRun
 from apps.executions.services import MAX_MANUAL_INPUT_BYTES, start_run, validate_manual_run_input
 
@@ -149,6 +150,7 @@ def workflow_canvas(request, workflow_id):
 
 @login_required
 @require_POST
+@owner_required
 def workflow_schedule(request, workflow_id):
     """Enable, update or disable the interval schedule of an active workflow."""
     organization = _require_organization(request)

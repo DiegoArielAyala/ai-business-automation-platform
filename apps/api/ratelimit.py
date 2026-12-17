@@ -12,9 +12,9 @@ authenticate never reach this code.
 
 from datetime import timedelta
 
-from django.conf import settings
 from django.utils import timezone
 
+from apps.accounts.plans import get_limit
 from apps.accounts.ratelimit import RateLimited
 
 from .models import APIRequest
@@ -26,7 +26,7 @@ PRUNE_AFTER = REQUEST_WINDOW * 10
 
 def check_api_request_rate_limit(*, key) -> None:
     """Raise ``RateLimited`` when the key exceeded its per-minute budget."""
-    limit = int(settings.API_REQUESTS_PER_MINUTE)
+    limit = get_limit("API_REQUESTS_PER_MINUTE", key.organization)
     if limit <= 0:
         return
     recent = APIRequest.objects.filter(

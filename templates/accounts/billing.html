@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Billing | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-start justify-between gap-4">
+  <div>
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Settings</p>
+    <h1 class="mt-1 text-3xl font-semibold tracking-tight">Billing</h1>
+    <p class="mt-2 max-w-2xl text-sm text-slate-500">
+      The plan selects the limits that apply to this organization. Usage is counted from the
+      first day of the current month.
+    </p>
+  </div>
+  <a href="{% url 'core:dashboard' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+</div>
+
+<div class="card mt-6 border-amber-300 bg-amber-50">
+  <p class="text-sm font-semibold text-amber-800">No payment provider connected</p>
+  <p class="mt-1 text-sm text-amber-700">
+    Plans are assigned by an administrator until payments are integrated. There is nothing to
+    pay for yet, and upgrading yourself is not possible from this page.
+  </p>
+</div>
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <div class="card lg:col-span-1">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Current plan</p>
+    <p class="mt-3 text-2xl font-semibold tracking-tight">{{ plan_label }}</p>
+    <p class="mt-1 text-sm text-slate-500">{{ organization.name }}</p>
+    <p class="mt-4 text-xs text-slate-500">
+      Plan code: <code class="font-mono">{{ organization.plan }}</code>
+    </p>
+  </div>
+
+  <div class="card lg:col-span-2">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Usage this month</p>
+    <div class="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div>
+        <p class="text-2xl font-semibold tracking-tight">{{ runs_this_month }} run{{ runs_this_month|pluralize }} this month</p>
+        <p class="mt-1 text-sm text-slate-500">Workflows executed since the 1st</p>
+      </div>
+      <div>
+        <p class="text-2xl font-semibold tracking-tight">{{ tokens_this_month }} AI tokens this month</p>
+        <p class="mt-1 text-sm text-slate-500">Consumed by AI steps</p>
+      </div>
+      <div>
+        <p class="text-2xl font-semibold tracking-tight">{{ member_count }} active member{{ member_count|pluralize }}</p>
+        <p class="mt-1 text-sm text-slate-500">In this organization</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mt-6">
+  <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Limits of this plan</p>
+  <table class="mt-4 w-full text-sm">
+    <thead>
+      <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+        <th class="py-2 pr-4 font-semibold">Limit</th>
+        <th class="py-2 font-semibold text-right">Value</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for limit in limits %}
+        <tr class="border-b border-slate-100">
+          <td class="py-3 pr-4 text-slate-700">{{ limit.label }}</td>
+          <td class="py-3 text-right font-medium text-slate-900">{{ limit.value }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="mt-4 text-xs text-slate-500">
+    Values come from the plan when it defines them, otherwise from the deployment settings
+    (which are the free tier). Global limits such as the system-wide run rate and the global
+    AI token budget are not shown because they apply to every organization.
+  </p>
+</div>
+{% endblock %}

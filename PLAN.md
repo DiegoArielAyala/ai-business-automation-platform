@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules, ramificaciones/condiciones, canvas visual y API pública/API keys entregados).** Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules, ramificaciones/condiciones, canvas visual, API pública/API keys y billing/roles/invitaciones entregados).** Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -39,10 +39,10 @@ Caso de uso inicial: **triage de leads**.
 
 ## Fuera de alcance (V1)
 
-- Canvas visual, y schedules/ramificaciones originales de V1 (entregados como extensiones de Fase 6).
+- Canvas visual, schedules/ramificaciones, roles/invitaciones y facturación sin proveedor de pagos (entregados como extensiones de Fase 6).
 - Slack App/OAuth (solo Incoming Webhook).
-- Invitaciones/roles avanzados/facturación.
-- API pública con API keys, RAG/documentos.
+- Proveedor de pagos real (Stripe u otro) y facturación automática.
+- API pública con API keys (entregada en Fase 6), RAG/documentos.
 - Reintentos manuales desde UI.
 - Microservicios, Kubernetes, Redis, Celery, S3, Sentry obligatorio.
 
@@ -224,7 +224,8 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - [x] Ramificaciones/condiciones.
 - [x] Canvas visual.
 - [x] API pública/API keys.
-- [ ] Billing/roles avanzados/RAG.
+- [x] Billing/roles avanzados (fundación sin proveedor de pagos).
+- [ ] RAG/documentos.
 
 **Criterios de aceptación**
 - [ ] Cada extensión define alcance, riesgos de seguridad/coste, tests y criterio de rollout antes de implementarse.
@@ -276,7 +277,19 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - **Tests (69):** `apps/api/tests/` — `test_models.py` (10: hash, un solo secreto, revocación, org, tope), `test_ratelimit.py` (6: por key, ventana, poda, 0 = off), `test_auth.py` (12: 401/403/429, Bearer vs X-API-Key, esquemas ajenos, secreto ausente en respuesta y logs, org de la key pese a la sesión), `test_endpoints.py` (24: shapes, `?version`, aislamiento, payloads inválidos/grandes, 405 JSON, 404 JSON), `test_rate_limits.py` (4: workflow/org/sistema y ventana compartida con otros triggers), `test_keys_ui.py` (12: auth, exhibición única, revoke cross-org, CSRF), `test_e2e_api_run.py` (1: key → run → worker → lectura de vuelta) + `apps/accounts/tests/test_rate_limit.py` (+2 para el límite por IP).
 - **Rollout:** migraciones aditivas `api.0001`, `accounts.0003` (choices), `executions.0008` (choices); sin cambios de comportamiento para nadie mientras `API_ENABLED=False`; para habilitar: `API_ENABLED=True` en el entorno (`.env.example` y tabla de `docs/deploy.md` actualizados). Nuevas env vars: `API_ENABLED`, `API_REQUESTS_PER_MINUTE`, `API_AUTH_MAX_ATTEMPTS`, `API_RUNS_PER_MINUTE`.
 
-**Pendiente de alcance antes de implementar:** billing/roles avanzados, RAG/documentos (cada uno requiere alcance, riesgos, tests y criterio de rollout).
+**Pendiente de alcance antes de implementar:** RAG/documentos (requiere alcance, riesgos, tests y criterio de rollout).
+
+**Notas de implementación — Billing/roles avanzados (2026-12-17):**
+- **Alcance aprobado:** fundación de billing **sin proveedor de pagos** (campo `plan` en `Organization` + capa única de resolución de límites + página Billing), **enforcement de roles** con página de Miembros, e **invitación por link con caducidad** (sin SMTP). Ver **ADR 0012**.
+- **Roles:** el middleware resuelve ahora la membresía (`request.membership`) y `apps/core/permissions.py` concentra la única comprobación de rol (`is_owner`, `owner_required`). Solo owner: API keys, schedules, Miembros y Billing; el member conserva workflows, runs y reintentos (comportamiento previo intacto). El navbar solo pinta los enlaces owner-only para owners.
+- **Miembros:** `/accounts/members/` (owner) + un único `POST /accounts/members/action/` con CSRF (`set_role`, `deactivate`, `reactivate`, `invite`, `revoke_invite`). Reglas: nadie cambia su propio rol, nadie se desactiva a sí mismo, siempre queda ≥1 owner activo; ids de otra organización → 404 (no se pueden sondear).
+- **Invitaciones:** `MembershipInvitation` (token `secrets.token_urlsafe(32)`, caduca a 7 días, uso único, máx. 25 pendientes por org) mostrado **una sola vez** en la respuesta que lo crea. Aceptación solo vía **POST** con email coincidente (el GET muestra confirmación, así una imagen embebida no añade a nadie), con `select_for_update` para evitar aceptaciones dobles. Sin SMTP: el owner copia el link.
+- **Billing:** `Organization.plan` (`free`/`pro`) + `apps/accounts/plans.py` con `PLAN_LIMITS` y `get_limit(name, organization)`: el valor del plan gana si la tier lo define; si no, el setting (que **es** la tier free). Todas las cuotas por organización pasan por `get_limit` (topes de runs, cuotas IA diarias/concurrencía, API req/min, reintentos/min, retención); las globales (sistema, tokens globales IA, modelo/timeouts) siguen en settings. `/accounts/billing/` (owner) muestra plan, uso del mes y límites efectivos. El plan **solo se cambia en el admin**: sin proveedor de pagos, un auto-servicio sería subida de presupuesto IA gratis.
+- **Riesgos:** coste IA (un plan `PRO` sube cuotas reales → solo staff puede cambiarlo); una lectura nueva directa de `settings` ignoraría el plan (por eso `get_limit` es obligatorio en todo punto de enforcement); link de invitación como secreto bearer perdible; rol no verificado en vistas nuevas si se olvida `@owner_required`.
+- **Tests (51 nuevos):** `apps/accounts/tests/test_roles.py` (11: 403 en API keys/schedules, miembros siguen pudiendo crear/ejecutar/reintentar, navbar), `test_members.py` (26: página, roles, desactivación, scoping cross-org, invitaciones), `test_billing.py` (12: página owner-only, uso del mes, `get_limit`, cambio de plan real en `start_run`). Ajustados `test_keys_ui.py` y `test_schedules.py` a membresías `OWNER` (ahora esas operaciones son de owner). Total de la suite: **482 tests en verde**, `ruff check`/`format` limpios, `manage.py check` sin incidencias.
+- **Rollout:** migraciones aditivas `accounts.0004` (invitaciones) y `accounts.0005` (`plan`, default `free`); sin cambios de comportamiento para la tier free (los settings siguen mandando) ni para usuarios sin membresía owner; nuevas páginas solo visibles/permitidas para owners. Sin dependencias nuevas, sin servicios externos, sin env vars nuevas.
+
+**Pendiente de alcance antes de implementar:** RAG/documentos (requiere alcance, riesgos, tests y criterio de rollout).
 
 ## Prueba E2E mínima (definición)
 
@@ -316,5 +329,5 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 Fases 1-5 y 4 cerradas. Fase 6 en curso. Queda:
 
 1. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy (y `ai_smoke` contra Gemini si se usa el proveedor real).
-2. Fase 6: billing/roles avanzados y RAG/documentos (canvas y API keys ya entregados).
+2. Fase 6: RAG/documentos (canvas, API keys y billing/roles ya entregados).
 3. Deuda: costo estimado por llamada IA (ADR 0006) y, opcional, E2E completo con proveedor real en un entorno de demo.

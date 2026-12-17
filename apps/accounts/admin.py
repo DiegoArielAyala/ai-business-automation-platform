@@ -32,7 +32,10 @@ class UserAdmin(DjangoUserAdmin):
 
 @admin.register(Organization)
 class OrganizationAdmin(admin.ModelAdmin):
-    list_display = ("name", "slug", "created_at")
+    # The plan is edited here on purpose: without a payment provider it is the
+    # only place a tier can change (see apps/accounts/plans.py).
+    list_display = ("name", "slug", "plan", "created_at")
+    list_filter = ("plan",)
     search_fields = ("name", "slug")
 
 

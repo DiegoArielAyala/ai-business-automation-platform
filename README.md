@@ -202,11 +202,23 @@ Errors are always `{"error": "..."}` (401/403/404/405/400/429 with `Retry-After`
 
 **Limits:** failed authentications per IP (`API_AUTH_MAX_ATTEMPTS`), requests per key per minute (`API_REQUESTS_PER_MINUTE`), runs per workflow (`API_RUNS_PER_MINUTE`) plus the shared organization (`ORG_RUNS_PER_MINUTE`) and system (`SYSTEM_RUNS_PER_MINUTE`) caps — API runs count as `trigger=api` in all of them. AI quotas apply unchanged because they are enforced by the worker. See ADR 0011.
 
+## Members, roles and billing (phase 6)
+
+**Roles.** Every membership is `owner` or `member`, and the role is enforced on the server in `apps/core/permissions.py` (never in the template alone):
+
+- Owners manage API keys, schedules, members and billing. Those navigation links are rendered only for owners, and the views return 403 to members.
+- Members keep everything they had before: create, run and retry workflows.
+- `/accounts/members/` lists people, changes roles, and deactivates/reactivates memberships. Nobody can change their own role or deactivate themselves, and an organization always keeps at least one active owner. Ids from another organization answer 404.
+
+**Invitations.** An owner creates a single-use link that expires after 7 days (maximum 25 pending per organization). The link is shown exactly once because V1 has no email provider; accepting requires signing in with the invited address and confirming with a `POST`, so an embedded image or link can never add a signed-in user to an organization.
+
+**Billing.** There is no payment provider. `Organization.plan` (`free`/`pro`) selects which limits apply, and `apps/accounts/plans.py` resolves every per-organization limit through `get_limit()`: a plan override wins when the tier defines the name, otherwise the Django setting applies — the settings *are* the free tier. `/accounts/billing/` shows the plan, this month's usage (runs, AI tokens, members) and the effective limits. Only staff can change a plan, in the Django admin, because a self-serve switch would raise the AI budget without any payment behind it. Any new limit must be read with `get_limit()`, or it silently ignores plans. See ADR 0012.
+
 ## Project layout
 
 ```
 apps/
-  accounts/      User, Organization, Membership, auth
+  accounts/      User, Organization, Membership, invitations, plan limits, auth
   ai/            Provider interface and FakeAIProvider
   api/           Public JSON API and API keys
   core/          Base models, tenancy helpers, middleware, health

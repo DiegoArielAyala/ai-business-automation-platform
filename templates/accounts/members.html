@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}Members | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-start justify-between gap-4">
+  <div>
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Settings</p>
+    <h1 class="mt-1 text-3xl font-semibold tracking-tight">Members</h1>
+    <p class="mt-2 max-w-2xl text-sm text-slate-500">
+      Owners manage credentials, schedules, billing and membership. Members create and run
+      workflows. Every change applies to this organization only.
+    </p>
+  </div>
+  <a href="{% url 'core:dashboard' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+</div>
+
+{% if created_token %}
+  <div class="card mt-6 border-emerald-300 bg-emerald-50">
+    <p class="text-sm font-semibold text-emerald-800">Copy the invitation link now</p>
+    <p class="mt-1 text-sm text-emerald-700">
+      This is the only time the link is shown. It works once, expires in 7 days, and only for
+      <strong>{{ created_invitation.email }}</strong>.
+    </p>
+    <code class="mt-3 block overflow-x-auto rounded-lg bg-white px-3 py-2 font-mono text-sm text-slate-900">{{ request.scheme }}://{{ request.get_host }}{% url 'accounts:invite_accept' created_token %}</code>
+  </div>
+{% endif %}
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <div class="card lg:col-span-1">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Invite someone</p>
+    <form method="post" action="{% url 'accounts:member_action' %}" class="mt-4 space-y-4">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="invite">
+      <div>
+        <label for="invite-email" class="mb-1.5 block text-sm font-medium text-slate-700">Email</label>
+        <input type="email" id="invite-email" name="email" required maxlength="254" placeholder="person@example.com">
+      </div>
+      <button type="submit" class="btn-primary">Create invitation</button>
+    </form>
+    <p class="mt-3 text-xs text-slate-500">
+      There is no email provider yet: you copy the link and send it yourself.
+    </p>
+  </div>
+
+  <div class="card lg:col-span-2">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">People</p>
+    <table class="mt-4 w-full text-sm">
+      <thead>
+        <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+          <th class="py-2 pr-4 font-semibold">Email</th>
+          <th class="py-2 pr-4 font-semibold">Role</th>
+          <th class="py-2 pr-4 font-semibold">Status</th>
+          <th class="py-2 font-semibold"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for membership in memberships %}
+          <tr class="border-b border-slate-100">
+            <td class="py-3 pr-4 font-medium text-slate-900">
+              {{ membership.user.email }}
+              {% if membership.user_id == request.user.id %}
+                <span class="ml-1 text-xs font-normal text-slate-400">(you)</span>
+              {% endif %}
+            </td>
+            <td class="py-3 pr-4">
+              <span class="rounded-full {% if membership.role == 'owner' %}bg-slate-900 text-white{% else %}bg-slate-100 text-slate-600{% endif %} px-2.5 py-1 text-xs font-medium">
+                {{ membership.get_role_display }}
+              </span>
+            </td>
+            <td class="py-3 pr-4">
+              <span class="rounded-full {% if membership.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %} px-2.5 py-1 text-xs font-medium">
+                {% if membership.is_active %}Active{% else %}Inactive{% endif %}
+              </span>
+            </td>
+            <td class="py-3 text-right">
+              {% if membership.user_id != request.user.id %}
+                <form method="post" action="{% url 'accounts:member_action' %}" class="inline-flex items-center gap-2">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="set_role">
+                  <input type="hidden" name="membership_id" value="{{ membership.pk }}">
+                  <select name="role" class="w-auto py-1 text-xs" aria-label="Role for {{ membership.user.email }}">
+                    <option value="owner" {% if membership.role == 'owner' %}selected{% endif %}>Owner</option>
+                    <option value="member" {% if membership.role == 'member' %}selected{% endif %}>Member</option>
+                  </select>
+                  <button type="submit" class="text-xs font-medium text-slate-700 transition hover:text-slate-900">Save</button>
+                </form>
+                <form method="post" action="{% url 'accounts:member_action' %}" class="ml-3 inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="{% if membership.is_active %}deactivate{% else %}reactivate{% endif %}">
+                  <input type="hidden" name="membership_id" value="{{ membership.pk }}">
+                  <button type="submit" class="text-xs font-medium {% if membership.is_active %}text-red-600 hover:text-red-800{% else %}text-emerald-600 hover:text-emerald-800{% endif %} transition">
+                    {% if membership.is_active %}Deactivate{% else %}Reactivate{% endif %}
+                  </button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card mt-6">
+  <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Pending invitations</p>
+  {% if invitations %}
+    <table class="mt-4 w-full text-sm">
+      <thead>
+        <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+          <th class="py-2 pr-4 font-semibold">Email</th>
+          <th class="py-2 pr-4 font-semibold">Sent</th>
+          <th class="py-2 pr-4 font-semibold">Expires</th>
+          <th class="py-2 pr-4 font-semibold">Status</th>
+          <th class="py-2 font-semibold"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for invitation in invitations %}
+          <tr class="border-b border-slate-100">
+            <td class="py-3 pr-4 font-medium text-slate-900">{{ invitation.email }}</td>
+            <td class="py-3 pr-4 text-slate-500">{{ invitation.created_at|date:"Y-m-d H:i" }}</td>
+            <td class="py-3 pr-4 text-slate-500">{{ invitation.expires_at|date:"Y-m-d H:i" }}</td>
+            <td class="py-3 pr-4">
+              <span class="rounded-full {% if invitation.status == 'pending' %}bg-amber-50 text-amber-700{% elif invitation.status == 'accepted' %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %} px-2.5 py-1 text-xs font-medium">
+                {{ invitation.status|capfirst }}
+              </span>
+            </td>
+            <td class="py-3 text-right">
+              {% if invitation.status == 'pending' %}
+                <form method="post" action="{% url 'accounts:member_action' %}" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="revoke_invite">
+                  <input type="hidden" name="invitation_id" value="{{ invitation.pk }}">
+                  <button type="submit" class="text-xs font-medium text-red-600 transition hover:text-red-800">Revoke</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="mt-4 text-sm text-slate-500">No invitations yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -4,6 +4,7 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
+from apps.accounts.models import Membership
 from apps.accounts.tests.factories import MembershipFactory, UserFactory
 from apps.api.models import APIKey
 
@@ -47,8 +48,8 @@ def test_page_redirects_without_an_active_organization(client):
 
 
 def test_page_lists_only_the_active_organizations_keys(client):
-    own = MembershipFactory()
-    foreign = MembershipFactory()
+    own = MembershipFactory(role=Membership.Role.OWNER)
+    foreign = MembershipFactory(role=Membership.Role.OWNER)
     APIKey.create_key(organization=own.organization, name="Mine")
     APIKey.create_key(organization=foreign.organization, name="Foreign")
     client.force_login(own.user)
@@ -62,7 +63,7 @@ def test_page_lists_only_the_active_organizations_keys(client):
 
 
 def test_creating_a_key_shows_the_secret_exactly_once(client):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     client.force_login(membership.user)
 
     response = _create(client, name="CRM")
@@ -85,7 +86,7 @@ def test_creating_a_key_shows_the_secret_exactly_once(client):
 
 
 def test_the_plaintext_key_is_not_stored_anywhere(client):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     client.force_login(membership.user)
 
     response = _create(client)
@@ -102,7 +103,7 @@ def test_the_plaintext_key_is_not_stored_anywhere(client):
 
 
 def test_creating_a_key_requires_a_name(client):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     client.force_login(membership.user)
 
     response = client.post(KEYS_URL, {"action": "create", "name": ""})
@@ -113,7 +114,7 @@ def test_creating_a_key_requires_a_name(client):
 
 
 def test_revoking_a_key_deactivates_it_immediately(client):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     client.force_login(membership.user)
     _, plaintext = APIKey.create_key(organization=membership.organization, name="CRM")
 
@@ -129,7 +130,7 @@ def test_revoking_a_key_deactivates_it_immediately(client):
 
 
 def test_revoking_twice_is_rejected_without_changing_state(client):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     client.force_login(membership.user)
     key, _ = APIKey.create_key(organization=membership.organization, name="CRM")
     _revoke(client, key.pk)
@@ -143,8 +144,8 @@ def test_revoking_twice_is_rejected_without_changing_state(client):
 
 
 def test_a_key_from_another_organization_cannot_be_revoked(client):
-    own = MembershipFactory()
-    foreign = MembershipFactory()
+    own = MembershipFactory(role=Membership.Role.OWNER)
+    foreign = MembershipFactory(role=Membership.Role.OWNER)
     foreign_key, plaintext = APIKey.create_key(organization=foreign.organization, name="Foreign")
     client.force_login(own.user)
 
@@ -157,7 +158,7 @@ def test_a_key_from_another_organization_cannot_be_revoked(client):
 
 
 def test_a_malformed_key_id_does_not_crash(client):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     client.force_login(membership.user)
     key, _ = APIKey.create_key(organization=membership.organization, name="CRM")
 
@@ -169,7 +170,7 @@ def test_a_malformed_key_id_does_not_crash(client):
 
 
 def test_post_requires_csrf_token():
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     strict = Client(enforce_csrf_checks=True)
     strict.force_login(membership.user)
 
@@ -180,7 +181,7 @@ def test_post_requires_csrf_token():
 
 
 def test_unknown_actions_are_ignored(client):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     client.force_login(membership.user)
 
     response = client.post(KEYS_URL, {"action": "delete-everything"})
@@ -190,7 +191,7 @@ def test_unknown_actions_are_ignored(client):
 
 
 def test_page_warns_when_the_api_is_disabled(client, settings):
-    membership = MembershipFactory()
+    membership = MembershipFactory(role=Membership.Role.OWNER)
     client.force_login(membership.user)
     settings.API_ENABLED = False
 
