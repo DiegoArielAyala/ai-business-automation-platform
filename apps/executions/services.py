@@ -30,6 +30,7 @@ MAX_MANUAL_INPUT_BYTES = 10 * 1024
 MAX_STEP_ERROR_CHARS = 2000
 MANUAL_RUNS_PER_MINUTE = 10
 WEBHOOK_RUNS_PER_MINUTE = 10
+API_RUNS_PER_MINUTE = 10
 # Manual retry of a failed run: hard cap per run (prevents a single run from
 # consuming the whole organizational retry budget).
 MAX_RUN_RETRIES = 3
@@ -111,6 +112,7 @@ def _enforce_system_rate_limit(*, now):
             WorkflowRun.Trigger.MANUAL,
             WorkflowRun.Trigger.WEBHOOK,
             WorkflowRun.Trigger.SCHEDULE,
+            WorkflowRun.Trigger.API,
         ],
         created_at__gte=window_start,
     ).count()
@@ -154,11 +156,12 @@ def start_run(
         WorkflowRun.Trigger.MANUAL,
         WorkflowRun.Trigger.WEBHOOK,
         WorkflowRun.Trigger.SCHEDULE,
+        WorkflowRun.Trigger.API,
     }
     if trigger in rate_limited_triggers:
         window_start = timezone.now() - timedelta(minutes=1)
 
-        # Per-workflow window applies to manual/webhook only: a schedule is
+        # Per-workflow window applies to manual/webhook/api: a schedule is
         # already throttled by its interval (minimum 5 minutes).
         if trigger in {WorkflowRun.Trigger.MANUAL, WorkflowRun.Trigger.WEBHOOK}:
             setting_name = (
@@ -183,7 +186,23 @@ def start_run(
                     f"Rate limit exceeded: maximum {workflow_limit} {trigger} runs per minute for this workflow."
                 )
 
-        # Org-wide top: manual, webhook and scheduled runs across every workflow.
+        elif trigger == WorkflowRun.Trigger.API:
+            api_limit = int(getattr(settings, "API_RUNS_PER_MINUTE", API_RUNS_PER_MINUTE))
+            # 0 disables the per-workflow API top; the organization and system
+            # caps still apply, so disabling it never opens an unlimited path.
+            if api_limit > 0:
+                api_count = WorkflowRun.objects.filter(
+                    organization=organization,
+                    workflow=workflow,
+                    trigger=trigger,
+                    created_at__gte=window_start,
+                ).count()
+                if api_count >= api_limit:
+                    raise ValidationError(
+                        f"Rate limit exceeded: maximum {api_limit} api runs per minute for this workflow."
+                    )
+
+        # Org-wide top: manual, webhook, scheduled and API runs across every workflow.
         org_limit = int(settings.ORG_RUNS_PER_MINUTE)
         org_count = WorkflowRun.objects.filter(
             organization=organization,

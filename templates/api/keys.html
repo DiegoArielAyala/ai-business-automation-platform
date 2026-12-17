@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}API keys | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-start justify-between gap-4">
+  <div>
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Settings</p>
+    <h1 class="mt-1 text-3xl font-semibold tracking-tight">API keys</h1>
+    <p class="mt-2 max-w-2xl text-sm text-slate-500">
+      Keys authenticate the public JSON API for this organization. The organization of a request
+      always comes from the key, never from the request body.
+    </p>
+  </div>
+  <a href="{% url 'core:dashboard' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+</div>
+
+{% if not api_enabled %}
+  <div class="card mt-6 border-amber-300 bg-amber-50">
+    <p class="text-sm font-semibold text-amber-800">The API is disabled</p>
+    <p class="mt-1 text-sm text-amber-700">
+      Keys can be created and revoked now, but every request to <code class="font-mono">/api/v1/</code>
+      returns 403 until the deployment sets <code class="font-mono">API_ENABLED=True</code>.
+    </p>
+  </div>
+{% endif %}
+
+{% if created_key %}
+  <div class="card mt-6 border-emerald-300 bg-emerald-50">    <p class="text-sm font-semibold text-emerald-800">Copy your API key now</p>
+    <p class="mt-1 text-sm text-emerald-700">This is the only time the full key is shown. If you lose it, revoke the key and create a new one.</p>
+    <code class="mt-3 block overflow-x-auto rounded-lg bg-white px-3 py-2 text-sm font-mono text-slate-900">{{ created_key }}</code>
+    <p class="mt-3 text-xs text-emerald-700">Send it as <code>Authorization: Bearer &lt;key&gt;</code> or <code>X-API-Key: &lt;key&gt;</code>.</p>
+  </div>
+{% endif %}
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <div class="card lg:col-span-1">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Create a key</p>
+    <form method="post" action="{% url 'api:keys' %}" class="mt-4 space-y-4">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create">
+      <div>
+        <label for="{{ form.name.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">{{ form.name.label }}</label>
+        {{ form.name }}
+        {{ form.name.errors }}
+        <p class="mt-1.5 text-xs text-slate-500">{{ form.name.help_text }}</p>
+      </div>
+      <button type="submit" class="btn-primary">Create key</button>
+    </form>
+  </div>
+
+  <div class="card lg:col-span-2">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Endpoints</p>
+    <ul class="mt-3 space-y-1.5 text-sm text-slate-600">
+      <li><code class="font-mono text-xs">GET /api/v1/workflows/</code> — list workflows</li>
+      <li><code class="font-mono text-xs">GET /api/v1/workflows/&lt;id&gt;/</code> — definition of a version</li>
+      <li><code class="font-mono text-xs">POST /api/v1/workflows/&lt;id&gt;/runs/</code> — start a run</li>
+      <li><code class="font-mono text-xs">GET /api/v1/runs/&lt;id&gt;/</code> — run status and steps</li>
+    </ul>
+    <p class="mt-3 text-xs text-slate-500">
+      Requests are rate limited per key and per organization. The API must be enabled with
+      <code class="font-mono">API_ENABLED=True</code>.
+    </p>
+  </div>
+</div>
+
+<div class="card mt-6">
+  <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Your keys</p>
+  {% if keys %}
+    <table class="mt-4 w-full text-sm">
+      <thead>
+        <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+          <th class="py-2 pr-4 font-semibold">Name</th>
+          <th class="py-2 pr-4 font-semibold">Key</th>
+          <th class="py-2 pr-4 font-semibold">Created</th>
+          <th class="py-2 pr-4 font-semibold">Last used</th>
+          <th class="py-2 pr-4 font-semibold">Status</th>
+          <th class="py-2 font-semibold"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for key in keys %}
+          <tr class="border-b border-slate-100">
+            <td class="py-3 pr-4 font-medium text-slate-900">{{ key.name }}</td>
+            <td class="py-3 pr-4 font-mono text-xs text-slate-600">{{ key.prefix }}…</td>
+            <td class="py-3 pr-4 text-slate-500">{{ key.created_at|date:"Y-m-d H:i" }}</td>
+            <td class="py-3 pr-4 text-slate-500">{% if key.last_used_at %}{{ key.last_used_at|date:"Y-m-d H:i" }}{% else %}Never{% endif %}</td>
+            <td class="py-3 pr-4">
+              <span class="rounded-full {% if key.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-600{% endif %} px-2.5 py-1 text-xs font-medium">
+                {% if key.is_active %}Active{% else %}Revoked{% endif %}
+              </span>
+            </td>
+            <td class="py-3 text-right">
+              {% if key.is_active %}
+                <form method="post" action="{% url 'api:keys' %}" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="revoke">
+                  <input type="hidden" name="key_id" value="{{ key.pk }}">
+                  <button type="submit" class="text-xs font-medium text-red-600 transition hover:text-red-800">Revoke</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="mt-4 text-sm text-slate-500">No API keys yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

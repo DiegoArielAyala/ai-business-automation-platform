@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules, ramificaciones/condiciones y canvas visual entregados).** Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules, ramificaciones/condiciones, canvas visual y API pública/API keys entregados).** Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -223,7 +223,7 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - [x] Schedules.
 - [x] Ramificaciones/condiciones.
 - [x] Canvas visual.
-- [ ] API pública/API keys.
+- [x] API pública/API keys.
 - [ ] Billing/roles avanzados/RAG.
 
 **Criterios de aceptación**
@@ -268,6 +268,16 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 
 **Pendiente de alcance antes de implementar:** API keys, billing/RAG (cada uno requiere alcance, riesgos, tests y criterio de rollout).
 
+**Notas de implementación — API pública con API keys (2026-12-15):**
+- **Alcance:** app nueva `apps/api` con `APIKey`/`APIRequest` y cuatro endpoints JSON bajo `/api/v1/` (listar workflows, definición con `?version=`, crear run, leer run con pasos) autenticados por `Authorization: Bearer <key>` o `X-API-Key`, más la UI de gestión `/api/keys/` (crear/revocar, org-scoped, sesión). Nueva opción de trigger `WorkflowRun.Trigger.API` para que los runs de la API sean visibles y estén cubiertos por los topes existentes. Sin scopes: una key da acceso total a los endpoints de la org (ver **ADR 0011**).
+- **Decisiones:** la org sale de la key (`request.organization = key.organization`), nunca de sesión/header/body; la key en claro solo existe en la respuesta de creación (hash SHA-256 + `prefix` público en la fila, nunca en admin/respuestas/logs); errores JSON también en 404/405; límites por capas — fallos de auth por IP (`AuthAttempt` kind `api`), peticiones autenticadas por key (`APIRequest`, ventana de 60 s), runs por workflow (`API_RUNS_PER_MINUTE`, 0 desactiva solo ese tope) + org + sistema (el trigger `api` se añadió a `rate_limited_triggers` y al conteo global; sin eso el trigger nuevo habría sido ilimitado).
+- **Riesgos:** fuga de la key (hash + una sola exhibición), fuerza bruta/abuso del camino 401, abuso de runs y lecturas (carga de BD), cross-tenant, coste IA por ejecuciones API, keys activas en un deploy que no las quiere.
+- **Protecciones:** hash en DB y búsqueda por hash (nunca comparación del secreto); límite por IP **antes** de hashear; tope por key **antes** de la vista; `get_workflow`/`get_run`/`for_organization` en todos los reads; `start_run` reutilizado (mismos bloqueos org→workflow, `FOR UPDATE`, topes y validación de payload con `MAX_MANUAL_INPUT_BYTES`); cuotas IA sin cambios (se aplican en el worker, agnósticas al trigger); **`API_ENABLED=False` por defecto** (403 en toda la superficie hasta que se encienda); CSRF solo aplica a la UI de keys (los endpoints son `csrf_exempt` por diseño, no hay cookie); el secreto no se escribe en sesión (se renderiza en la misma respuesta) ni en logs (test con `caplog`).
+- **Tests (69):** `apps/api/tests/` — `test_models.py` (10: hash, un solo secreto, revocación, org, tope), `test_ratelimit.py` (6: por key, ventana, poda, 0 = off), `test_auth.py` (12: 401/403/429, Bearer vs X-API-Key, esquemas ajenos, secreto ausente en respuesta y logs, org de la key pese a la sesión), `test_endpoints.py` (24: shapes, `?version`, aislamiento, payloads inválidos/grandes, 405 JSON, 404 JSON), `test_rate_limits.py` (4: workflow/org/sistema y ventana compartida con otros triggers), `test_keys_ui.py` (12: auth, exhibición única, revoke cross-org, CSRF), `test_e2e_api_run.py` (1: key → run → worker → lectura de vuelta) + `apps/accounts/tests/test_rate_limit.py` (+2 para el límite por IP).
+- **Rollout:** migraciones aditivas `api.0001`, `accounts.0003` (choices), `executions.0008` (choices); sin cambios de comportamiento para nadie mientras `API_ENABLED=False`; para habilitar: `API_ENABLED=True` en el entorno (`.env.example` y tabla de `docs/deploy.md` actualizados). Nuevas env vars: `API_ENABLED`, `API_REQUESTS_PER_MINUTE`, `API_AUTH_MAX_ATTEMPTS`, `API_RUNS_PER_MINUTE`.
+
+**Pendiente de alcance antes de implementar:** billing/roles avanzados, RAG/documentos (cada uno requiere alcance, riesgos, tests y criterio de rollout).
+
 ## Prueba E2E mínima (definición)
 
 La prueba E2E principal debe demostrar el valor del producto de punta a punta. Se ejecuta en CI con dependencias fake/controladas.
@@ -306,5 +316,5 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 Fases 1-5 y 4 cerradas. Fase 6 en curso. Queda:
 
 1. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy (y `ai_smoke` contra Gemini si se usa el proveedor real).
-2. Fase 6: API keys y después billing/RAG (el canvas visual ya está entregado).
+2. Fase 6: billing/roles avanzados y RAG/documentos (canvas y API keys ya entregados).
 3. Deuda: costo estimado por llamada IA (ADR 0006) y, opcional, E2E completo con proveedor real en un entorno de demo.

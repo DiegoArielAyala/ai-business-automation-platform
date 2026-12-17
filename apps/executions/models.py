@@ -12,6 +12,7 @@ class WorkflowRun(TenantModel):
         MANUAL = "manual", "Manual"
         WEBHOOK = "webhook", "Webhook"
         SCHEDULE = "schedule", "Schedule"
+        API = "api", "API"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"

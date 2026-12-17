@@ -36,6 +36,7 @@ LOCAL_APPS = [
     "apps.workflows",
     "apps.executions",
     "apps.ai",
+    "apps.api",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + LOCAL_APPS
@@ -148,6 +149,16 @@ AUTH_SIGNUP_MAX_ATTEMPTS = env.int("AUTH_SIGNUP_MAX_ATTEMPTS", default=10)
 AUTH_RATE_LIMIT_WINDOW_SECONDS = env.int("AUTH_RATE_LIMIT_WINDOW_SECONDS", default=900)
 # Only enable behind a trusted reverse proxy that sets X-Forwarded-For.
 TRUST_X_FORWARDED_FOR = env.bool("TRUST_X_FORWARDED_FOR", default=False)
+
+# Public API with API keys (phase 6). Off by default: enabling it is an
+# explicit deployment decision (see docs/adr/0011).
+API_ENABLED = env.bool("API_ENABLED", default=False)
+# Authenticated requests per key per minute (reads and run creation).
+API_REQUESTS_PER_MINUTE = env.int("API_REQUESTS_PER_MINUTE", default=60)
+# Failed API authentications per client IP inside AUTH_RATE_LIMIT_WINDOW_SECONDS.
+API_AUTH_MAX_ATTEMPTS = env.int("API_AUTH_MAX_ATTEMPTS", default=30)
+# Runs created through the API, per workflow per minute.
+API_RUNS_PER_MINUTE = env.int("API_RUNS_PER_MINUTE", default=10)
 
 LOGIN_REDIRECT_URL = "core:dashboard"
 LOGOUT_REDIRECT_URL = "accounts:login"

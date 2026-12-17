@@ -28,6 +28,7 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Interval schedules per workflow, created by the worker loop with `SKIP LOCKED` claim and rate-limit backoff.
 - Conditional steps: any step can declare a bounded `when` condition (dot path over run input or previous step outputs, fixed operators); the worker skips the step when it does not hold, and a skipped AI step never calls the provider or consumes quota.
 - Read-only visual canvas (`workflows/<id>/canvas/`) that renders a published version as server-side SVG: one node per step with type, detail and conditions, plus a version selector.
+- Public JSON API (`/api/v1/`) authenticated with hashed, revocable API keys managed at `/api/keys/`; disabled until `API_ENABLED=True`, org-scoped by the key itself, and rate limited per IP, per key and per workflow.
 - Post-deploy smoke test (`manage.py smoke_test`) with synthetic data.
 - Portable Docker deploy (web + worker + Postgres + Caddy/TLS); runbook in `docs/deploy.md`.
 - Minimal responsive UI with Tailwind CSS.
@@ -178,12 +179,36 @@ Every AI call passes through preflight checks before the provider is contacted, 
 - Wall-clock timeout per call (`AI_TIMEOUT_SECONDS`, default 20): the worker stops waiting and fails the step; providers should also honor `AIRequest.timeout_seconds` in their own network call.
 - Over-quota or oversized requests are rejected with a `BLOCKED`/`FAILED` usage record; real providers stay disabled unless `AI_PROVIDER` says otherwise.
 
+## Public API (phase 6)
+
+A JSON API for triggering workflows from another system. It is **disabled by default**: set `API_ENABLED=True` to expose it.
+
+**Authentication.** Create a key at `/api/keys/` (shown once, stored as a SHA-256 hash, revocable at any time) and send it on every request:
+
+```
+Authorization: Bearer <key>      # or: X-API-Key: <key>
+```
+
+The organization is resolved from the key alone, so a request can never cross tenants regardless of sessions or headers.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/workflows/` | List workflows (latest version number) |
+| `GET` | `/api/v1/workflows/<id>/?version=N` | Workflow definition of one version (latest by default) |
+| `POST` | `/api/v1/workflows/<id>/runs/` | Start a run (`202` + `run_id`), JSON object body ≤ 10 KB |
+| `GET` | `/api/v1/runs/<id>/` | Run status, input/output and per-step state |
+
+Errors are always `{"error": "..."}` (401/403/404/405/400/429 with `Retry-After` on 429).
+
+**Limits:** failed authentications per IP (`API_AUTH_MAX_ATTEMPTS`), requests per key per minute (`API_REQUESTS_PER_MINUTE`), runs per workflow (`API_RUNS_PER_MINUTE`) plus the shared organization (`ORG_RUNS_PER_MINUTE`) and system (`SYSTEM_RUNS_PER_MINUTE`) caps — API runs count as `trigger=api` in all of them. AI quotas apply unchanged because they are enforced by the worker. See ADR 0011.
+
 ## Project layout
 
 ```
 apps/
   accounts/      User, Organization, Membership, auth
   ai/            Provider interface and FakeAIProvider
+  api/           Public JSON API and API keys
   core/          Base models, tenancy helpers, middleware, health
   executions/    WorkflowRun/StepRun records, leases, worker, delivery, retries
   workflows/     Workflow identity, immutable versions, editor

@@ -103,6 +103,44 @@ def test_signup_is_rate_limited_per_ip(client, settings):
     assert not User.objects.filter(email="blocked@example.com").exists()
 
 
+def test_api_auth_failures_are_rate_limited_per_ip(settings):
+    from apps.accounts.ratelimit import (
+        RateLimited,
+        check_api_auth_rate_limit,
+        record_api_auth_failure,
+    )
+
+    settings.API_AUTH_MAX_ATTEMPTS = 2
+
+    for _ in range(2):
+        check_api_auth_rate_limit(ip="198.51.100.7")
+        record_api_auth_failure(ip="198.51.100.7")
+
+    with pytest.raises(RateLimited):
+        check_api_auth_rate_limit(ip="198.51.100.7")
+
+    # A different address is unaffected.
+    check_api_auth_rate_limit(ip="198.51.100.8")
+
+
+def test_api_auth_failures_expire_with_the_window(settings):
+    from apps.accounts.ratelimit import (
+        check_api_auth_rate_limit,
+        record_api_auth_failure,
+    )
+
+    settings.API_AUTH_MAX_ATTEMPTS = 2
+    settings.AUTH_RATE_LIMIT_WINDOW_SECONDS = 600
+
+    for _ in range(2):
+        record_api_auth_failure(ip="198.51.100.9")
+    AuthAttempt.objects.filter(kind=AuthAttempt.Kind.API).update(
+        created_at=timezone.now() - timedelta(seconds=601)
+    )
+
+    check_api_auth_rate_limit(ip="198.51.100.9")
+
+
 def test_xff_is_only_trusted_when_configured(client, settings):
     from apps.accounts.ratelimit import get_client_ip
 

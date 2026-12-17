@@ -118,7 +118,8 @@ def workflow_canvas(request, workflow_id):
         raise Http404("Workflow not found.")
 
     versions = workflow.versions.all()
-    requested = request.GET.get("version")
+    # An empty ``?version=`` means "latest"; only a real but unknown value 404s.
+    requested = request.GET.get("version") or None
 
     version = None
     if requested is None:

@@ -27,3 +27,6 @@ bin/
 .idea/
 .vscode/
 .DS_Store
+
+# Local notes (personal learning docs, never published)
+docs/learning/

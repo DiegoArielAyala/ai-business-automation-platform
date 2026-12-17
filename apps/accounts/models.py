@@ -117,6 +117,7 @@ class AuthAttempt(TimeStampedModel):
     class Kind(models.TextChoices):
         LOGIN = "login", "Login"
         SIGNUP = "signup", "Signup"
+        API = "api", "API"
 
     kind = models.CharField(max_length=20, choices=Kind.choices)
     # "ip" or "ip|email" for login; "ip" for signup.

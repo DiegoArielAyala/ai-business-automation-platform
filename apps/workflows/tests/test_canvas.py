@@ -297,6 +297,28 @@ def test_canvas_rejects_a_non_numeric_version(client):
     assert response.status_code == 404
 
 
+def test_canvas_treats_an_empty_version_as_the_latest(client):
+    membership = MembershipFactory()
+    workflow = WorkflowFactory(organization=membership.organization)
+    WorkflowVersionFactory(
+        workflow=workflow,
+        version_number=1,
+        definition=definition(ai_step(name="First version step")),
+    )
+    WorkflowVersionFactory(
+        workflow=workflow,
+        version_number=2,
+        definition=definition(ai_step(name="Second version step")),
+    )
+    client.force_login(membership.user)
+
+    response = client.get(reverse("workflows:canvas", args=[workflow.id]) + "?version=")
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert "Second version step" in content
+
+
 def test_canvas_renders_when_the_workflow_has_no_versions(client):
     membership = MembershipFactory()
     workflow = WorkflowFactory(organization=membership.organization, name="Empty workflow")

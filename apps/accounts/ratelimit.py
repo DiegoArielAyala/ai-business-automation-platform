@@ -83,3 +83,20 @@ def check_signup_rate_limit(*, ip: str) -> None:
 def record_signup_attempt(*, ip: str) -> None:
     AuthAttempt.objects.create(kind=AuthAttempt.Kind.SIGNUP, key=ip)
     _prune(AuthAttempt.Kind.SIGNUP)
+
+
+def check_api_auth_rate_limit(*, ip: str) -> None:
+    """Throttle failed API key authentications per client IP.
+
+    Keys are 256-bit secrets, so guessing one is hopeless; the real risk is
+    using the 401 path as a load generator. Checked before hashing so a flood
+    is shed without doing any work.
+    """
+    limit = int(settings.API_AUTH_MAX_ATTEMPTS)
+    if _count(AuthAttempt.Kind.API, ip) >= limit:
+        raise RateLimited(int(settings.AUTH_RATE_LIMIT_WINDOW_SECONDS))
+
+
+def record_api_auth_failure(*, ip: str) -> None:
+    AuthAttempt.objects.create(kind=AuthAttempt.Kind.API, key=ip)
+    _prune(AuthAttempt.Kind.API)

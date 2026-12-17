@@ -129,6 +129,16 @@ Login: `AUTH_LOGIN_MAX_ATTEMPTS` por IP+email; signup:
 Detrás de Caddy, `TRUST_X_FORWARDED_FOR=True` ya está activo en producción
 para que la IP sea la real del cliente.
 
+### API pública (phase 6)
+
+Apagada por defecto: `API_ENABLED=True` la habilita. Límites:
+`API_REQUESTS_PER_MINUTE` por key, `API_AUTH_MAX_ATTEMPTS` por IP para
+autenticaciones fallidas y `API_RUNS_PER_MINUTE` por workflow (más los topes
+`ORG_RUNS_PER_MINUTE` y `SYSTEM_RUNS_PER_MINUTE`, que ya incluyen los runs de
+la API). La página `/api/keys/` sigue funcionando (crea y revoca keys) y
+muestra un aviso mientras la API esté apagada; los endpoints `/api/v1/`
+responden 403 en ese estado.
+
 ## Oracle Cloud Always Free (target recomendado)
 
 1. Cuenta Always Free → instancia **VM Standard A1.Flex** (ARM, hasta
@@ -165,3 +175,4 @@ Todas documentadas en `.env.example`. Las críticas:
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` (free tier) |
 | `TRUST_X_FORWARDED_FOR` | `True` (ya en production settings) |
 | `RUN_RETENTION_DAYS` | `30` (o el que definas) |
+| `API_ENABLED` | `False` hasta que quieras exponer la API pública |
