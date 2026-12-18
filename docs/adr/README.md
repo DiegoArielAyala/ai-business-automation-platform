@@ -16,6 +16,7 @@ Short, immutable records of the decisions that shape the platform. Each ADR expl
 | [0010](0010-read-only-workflow-canvas-svg.md) | Read-only workflow canvas rendered as server-side SVG | Accepted |
 | [0011](0011-public-api-hashed-api-keys.md) | Public API authenticated with hashed API keys | Accepted |
 | [0012](0012-role-enforcement-and-plan-limits.md) | Role enforcement and plan-based limits without a payment provider | Accepted |
+| [0013](0013-document-retrieval-full-text.md) | Document retrieval with PostgreSQL full-text search (no embeddings) | Accepted |
 
 ## Conventions
 

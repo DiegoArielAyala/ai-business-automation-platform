@@ -53,6 +53,56 @@ def _run_worker_until_terminal(run, monkeypatch, max_calls=10):
     raise AssertionError(f"Run {run.pk} did not finish: {run.status}")
 
 
+def test_e2e_api_run_with_a_retrieve_step_reads_documents(client, monkeypatch):
+    """A retrieve step through the public API: search, then AI with context."""
+    from apps.documents.models import DocumentChunk
+    from apps.documents.tests.factories import DocumentFactory
+
+    organization = OrganizationFactory()
+    _, plaintext = APIKey.create_key(organization=organization, name="CRM")
+    document = DocumentFactory(organization=organization, name="faq.md")
+    DocumentChunk.objects.create(
+        organization=organization,
+        document=document,
+        chunk_index=0,
+        content="The lead@example.com asked about refunds.",
+    )
+    definition = {
+        "schema_version": 1,
+        "steps": [
+            {
+                "type": "retrieve",
+                "name": "Search documents",
+                "query_template": "$email",
+                "top_k": 3,
+            },
+            {"type": "ai", "name": "Classify lead", "prompt": "Classify the lead."},
+        ],
+    }
+    workflow = WorkflowFactory(organization=organization, name="Document triage")
+    WorkflowVersionFactory(workflow=workflow, definition=definition)
+    headers = {"HTTP_AUTHORIZATION": f"Bearer {plaintext}"}
+
+    created = client.post(
+        f"/api/v1/workflows/{workflow.id}/runs/",
+        data='{"email": "lead@example.com"}',
+        content_type="application/json",
+        **headers,
+    )
+    assert created.status_code == 202
+    run = WorkflowRun.objects.get(pk=created.json()["run_id"])
+
+    _run_worker_until_terminal(run, monkeypatch)
+
+    detail = client.get(f"/api/v1/runs/{run.id}/", **headers)
+    body = detail.json()
+    assert detail.status_code == 200
+    assert body["status"] == WorkflowRun.Status.SUCCEEDED
+    retrieve_output = body["steps"][0]["output"]
+    assert retrieve_output["count"] == 1
+    assert retrieve_output["chunks"][0]["document"] == "faq.md"
+
+
 def test_e2e_api_run_executes_and_is_readable_back(client, monkeypatch):
     organization = OrganizationFactory()
     _, plaintext = APIKey.create_key(organization=organization, name="CRM")

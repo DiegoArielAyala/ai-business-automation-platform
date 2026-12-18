@@ -5,7 +5,7 @@
 - Fecha del plan original: 2026-12-06 (sesión OpenCode `ses_db3827080fferfJFrDx7uhMhSK`, flujo de planificación en sesión `build`).
 - Fecha de reconstrucción: 2026-12-10.
 - Este documento reconstruye el plan original con las decisiones tomadas y el estado real del código.
-- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules, ramificaciones/condiciones, canvas visual, API pública/API keys y billing/roles/invitaciones entregados).** Aplicación local, no desplegada, no lista para producción.
+- Estado actual: **Fases 1-5 completadas y commiteadas; Fase 4 cerrada (Gemini + smoke test); Fase 6 en curso (reintentos manuales, schedules, ramificaciones/condiciones, canvas visual, API pública/API keys, billing/roles/invitaciones y RAG/documentos entregados).** Aplicación local, no desplegada, no lista para producción.
 
 ## Objetivo del producto (V1)
 
@@ -42,7 +42,7 @@ Caso de uso inicial: **triage de leads**.
 - Canvas visual, schedules/ramificaciones, roles/invitaciones y facturación sin proveedor de pagos (entregados como extensiones de Fase 6).
 - Slack App/OAuth (solo Incoming Webhook).
 - Proveedor de pagos real (Stripe u otro) y facturación automática.
-- API pública con API keys (entregada en Fase 6), RAG/documentos.
+- API pública con API keys y RAG/documentos (entregados como extensiones de Fase 6).
 - Reintentos manuales desde UI.
 - Microservicios, Kubernetes, Redis, Celery, S3, Sentry obligatorio.
 
@@ -225,7 +225,7 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - [x] Canvas visual.
 - [x] API pública/API keys.
 - [x] Billing/roles avanzados (fundación sin proveedor de pagos).
-- [ ] RAG/documentos.
+- [x] RAG/documentos (full-text en Postgres, sin embeddings).
 
 **Criterios de aceptación**
 - [ ] Cada extensión define alcance, riesgos de seguridad/coste, tests y criterio de rollout antes de implementarse.
@@ -289,7 +289,28 @@ Antes de integrar un proveedor real (Gemini u otro), deben existir controles té
 - **Tests (51 nuevos):** `apps/accounts/tests/test_roles.py` (11: 403 en API keys/schedules, miembros siguen pudiendo crear/ejecutar/reintentar, navbar), `test_members.py` (26: página, roles, desactivación, scoping cross-org, invitaciones), `test_billing.py` (12: página owner-only, uso del mes, `get_limit`, cambio de plan real en `start_run`). Ajustados `test_keys_ui.py` y `test_schedules.py` a membresías `OWNER` (ahora esas operaciones son de owner). Total de la suite: **482 tests en verde**, `ruff check`/`format` limpios, `manage.py check` sin incidencias.
 - **Rollout:** migraciones aditivas `accounts.0004` (invitaciones) y `accounts.0005` (`plan`, default `free`); sin cambios de comportamiento para la tier free (los settings siguen mandando) ni para usuarios sin membresía owner; nuevas páginas solo visibles/permitidas para owners. Sin dependencias nuevas, sin servicios externos, sin env vars nuevas.
 
-**Pendiente de alcance antes de implementar:** RAG/documentos (requiere alcance, riesgos, tests y criterio de rollout).
+**Notas de implementación — RAG/documentos (2026-12-18):**
+- **Alcance aprobado (2026-12-17):**
+- **Motor de búsqueda:** full-text search de Postgres (`tsvector`/`tsquery` con config `simple` + fallback `icontains`), **sin embeddings y sin dependencias nuevas**. Cero coste por consulta y el buscador es sustituible por embeddings después sin tocar UI ni schema.
+- **Formatos:** solo texto plano — `.txt`, `.md`, `.csv`, `.json` (sin parsers de terceros, sin PDF). Validación por extensión + tamaño + UTF-8 + ausencia de bytes NUL.
+- **Integración con workflows:** nuevo tipo de paso **`retrieve`** (aditivo, `SCHEMA_VERSION` sigue en 1, igual que `when`), que guarda los fragmentos en su `output` como cualquier otro paso. El paso IA siguiente los recibe en su payload (`input.steps.<nombre>.text`), que además cuenta para `AI_MAX_INPUT_CHARS`.
+- **Almacenamiento:** **sin `media/` ni `FileField`** — el texto vive en Postgres (`Document.content` + `DocumentChunk.content`). No hay ficheros en disco, ni paths, ni serving estático de subidas.
+- **Fuera de alcance:** embeddings/pgvector, PDF, OCR, RAG multi-organización, retención automática de documentos (borrado manual desde la UI).
+
+**Riesgos y protecciones:**
+- *Abuso de subida:* tope por archivo `DOC_MAX_FILE_BYTES` (512 KB), tope por org `DOC_ORG_MAX_COUNT` (50, vía `get_limit` → escalable por plan), tope de trozos `DOC_MAX_CHUNKS` (200) y `DOC_CHUNK_MAX_CHARS` (1500); allowlist de extensión, UTF-8 estricto y rechazo de NUL; nombre guardado como `basename` (sin path del cliente); **nada se escribe en disco**.
+- *Aislamiento:* `Document`/`DocumentChunk` son `TenantModel` y toda lectura pasa por `for_organization`; ids ajenos → 404.
+- *Coste:* la retrieval **no llama al proveedor IA** (cero tokens, cero `AIUsageRecord`); la carga es solo SQL acotada por `top_k` ≤ 10 y `RETRIEVE_MAX_CHARS` (2000) por ejecución.
+- *Inyección de prompt:* los documentos son contenido de la propia org que entra en el prompt — mismo estatus que el `prompt` del usuario; la salida del modelo sigue validándose como JSON y nunca se ejecuta.
+- *Inyección SQL:* la query pasa por `SearchQuery`/ORM (parametrizada), nunca por SQL crudo.
+- *Plantillas:* `query_template` usa el mismo `render_template` (`$placeholder`) que HTTP/Slack; una clave inexistente falla el paso con el retry acotado existente.
+- *Integración IA:* el paso IA solo añade `steps` al payload si hay pasos previos → los workflows lineales actuales (IA primero) no cambian de forma ni de consumo.
+
+**Tests (62 nuevos):** `apps/documents/tests/` (44: `test_chunking.py` 8 puro sin BD, `test_upload.py` 12 validación/cuota/nombre seguro, `test_search.py` 12 búsqueda, aislamiento y presupuesto de caracteres, `test_views.py` 14 páginas, descarga y 404 cross-org), `apps/workflows/tests/test_retrieve.py` (12: schema aditivo con `SCHEMA_VERSION` en 1, ejecución en worker con cero `AIUsageRecord`, payload del paso IA con/sin pasos previos, condición sobre `steps.*`, aislamiento, fin del run), `test_views.py` (+3: formulario con/sin documentos), `test_canvas.py` (+2: nodo RETRIEVE) y `apps/api/tests/test_e2e_api_run.py` (+1: run con `retrieve` por la API pública).
+
+**Rollout:** app nueva `documents` con `documents.0001` y entrada en `LOCAL_APPS`; sin tablas existentes modificadas; `SCHEMA_VERSION` sigue en 1 (definiciones publicadas intactas); la feature queda inerte hasta que alguien suba un documento y añada un paso `retrieve`; enlace «Documents» en el navbar + `make css` recompilado; nuevas env vars opcionales con default (`DOC_MAX_FILE_BYTES`, `DOC_ORG_MAX_COUNT`, `DOC_MAX_CHUNKS`, `DOC_CHUNK_MAX_CHARS`, `RETRIEVE_MAX_CHARS`) documentadas en `.env.example` y `docs/deploy.md`; sin servicios externos ni dependencias nuevas. Ver **ADR 0013**.
+
+**Estado:** las seis extensiones de Fase 6 están entregadas; RAG/documentos cierra la lista. No hay más extensiones aprobadas en Fase 6.
 
 ## Prueba E2E mínima (definición)
 
@@ -329,5 +350,5 @@ La prueba E2E principal debe demostrar el valor del producto de punta a punta. S
 Fases 1-5 y 4 cerradas. Fase 6 en curso. Queda:
 
 1. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy (y `ai_smoke` contra Gemini si se usa el proveedor real).
-2. Fase 6: RAG/documentos (canvas, API keys y billing/roles ya entregados).
+2. Fase 6 completada en cuanto a extensiones (canvas, API keys, billing/roles y RAG/documentos entregados); queda solo desplegar y smoke-testear.
 3. Deuda: costo estimado por llamada IA (ADR 0006) y, opcional, E2E completo con proveedor real en un entorno de demo.

@@ -34,6 +34,7 @@ STEP_STYLES = {
     "ai": {"stroke": "#4f46e5", "tint": "#eef2ff", "label": "AI"},
     "http": {"stroke": "#0284c7", "tint": "#e0f2fe", "label": "HTTP"},
     "slack": {"stroke": "#059669", "tint": "#d1fae5", "label": "SLACK"},
+    "retrieve": {"stroke": "#7c3aed", "tint": "#f5f3ff", "label": "RETRIEVE"},
 }
 DEFAULT_STYLE = {"stroke": "#64748b", "tint": "#f1f5f9", "label": "STEP"}
 
@@ -110,6 +111,8 @@ def _step_detail(step: dict) -> str:
         return f"{step.get('method', 'POST')} {target}".strip()
     if step_type == "slack":
         return step.get("message_template") or ""
+    if step_type == "retrieve":
+        return step.get("query_template") or "search all documents"
     return ""
 
 

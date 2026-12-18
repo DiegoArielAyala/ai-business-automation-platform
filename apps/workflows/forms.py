@@ -90,6 +90,24 @@ class WorkflowCreateForm(forms.Form):
         label="AI classification prompt",
         help_text="Instructions for the AI step. It receives the incoming lead payload.",
     )
+    use_documents = forms.BooleanField(
+        required=False,
+        label="Search my documents first",
+        help_text=(
+            "Adds a retrieve step before the AI step. The matching document text is "
+            "delivered to the prompt in the input payload as "
+            'steps."Search documents".text.'
+        ),
+    )
+    retrieve_query = forms.CharField(
+        required=False,
+        max_length=2000,
+        label="Document search query",
+        help_text=(
+            "Uses $placeholders from the payload, for example: $email $message. "
+            "Leave empty to search with the whole payload."
+        ),
+    )
     action_type = forms.ChoiceField(
         choices=ACTION_CHOICES,
         initial=ACTION_SLACK,
@@ -204,13 +222,23 @@ class WorkflowCreateForm(forms.Form):
         if self.errors:
             return cleaned
 
-        steps = [
+        steps = []
+        if cleaned.get("use_documents"):
+            steps.append(
+                {
+                    "type": "retrieve",
+                    "name": "Search documents",
+                    "query_template": (cleaned.get("retrieve_query") or "").strip(),
+                    "top_k": 3,
+                }
+            )
+        steps.append(
             {
                 "type": "ai",
                 "name": "Classify lead",
                 "prompt": cleaned["ai_prompt"],
             }
-        ]
+        )
         if action == self.ACTION_SLACK:
             action_step = {
                 "type": "slack",

@@ -32,6 +32,7 @@ PLAN_LIMITS: dict[str, dict[str, int]] = {
         "AI_ORG_CONCURRENCY_LIMIT": 4,
         "API_REQUESTS_PER_MINUTE": 300,
         "RUN_RETENTION_DAYS": 90,
+        "DOC_ORG_MAX_COUNT": 200,
     },
 }
 

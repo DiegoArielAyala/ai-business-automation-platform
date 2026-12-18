@@ -30,7 +30,28 @@
     </div>
 
     <fieldset class="rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">Step 1 · AI</legend>
+      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">Step 1 · Documents (optional)</legend>
+      <div class="mt-3 flex items-center gap-2">
+        {{ form.use_documents }}
+        <label for="{{ form.use_documents.id_for_label }}" class="text-sm font-medium text-slate-700">
+          {{ form.use_documents.label }}
+        </label>
+      </div>
+      {{ form.use_documents.errors }}
+      <p class="mt-1 text-xs text-slate-500">{{ form.use_documents.help_text }}</p>
+
+      <div data-document-section class="mt-4">
+        <label for="{{ form.retrieve_query.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
+          {{ form.retrieve_query.label }}
+        </label>
+        {{ form.retrieve_query }}
+        {{ form.retrieve_query.errors }}
+        <p class="mt-1 text-xs text-slate-500">{{ form.retrieve_query.help_text }}</p>
+      </div>
+    </fieldset>
+
+    <fieldset class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">Step 2 · AI</legend>
       <div class="mt-3">
         <label for="{{ form.ai_prompt.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
           {{ form.ai_prompt.label }}
@@ -42,7 +63,7 @@
     </fieldset>
 
     <fieldset class="rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">Step 2 · Action</legend>
+      <legend class="px-1 text-xs font-semibold uppercase tracking-wider text-slate-500">Step 3 · Action</legend>
 
       <div class="mt-3">
         <label for="{{ form.action_type.id_for_label }}" class="mb-1.5 block text-sm font-medium text-slate-700">
@@ -143,6 +164,19 @@
       });
     }
     select.addEventListener("change", update);
+    update();
+  })();
+
+  (function () {
+    const checkbox = document.getElementById("{{ form.use_documents.id_for_label }}");
+    const section = document.querySelector("[data-document-section]");
+    if (!checkbox || !section) {
+      return;
+    }
+    function update() {
+      section.classList.toggle("hidden", !checkbox.checked);
+    }
+    checkbox.addEventListener("change", update);
     update();
   })();
 </script>

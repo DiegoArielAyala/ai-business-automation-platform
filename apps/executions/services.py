@@ -16,10 +16,11 @@ from django.utils import timezone
 from apps.accounts.models import Organization
 from apps.accounts.plans import get_limit
 from apps.ai.providers import AIProviderError, AIRequest, get_ai_provider
+from apps.documents.services import search_chunks
 from apps.workflows.models import Workflow, WorkflowSchedule
 from apps.workflows.schema import StepType, evaluate_conditions
 
-from .delivery import deliver_step, get_http_client
+from .delivery import build_context, deliver_step, get_http_client, render_template
 from .models import AIUsageRecord, StepRun, WorkflowRun
 
 logger = logging.getLogger(__name__)
@@ -625,13 +626,88 @@ def _run_provider_with_timeout(provider, request: AIRequest):
         executor.shutdown(wait=False, cancel_futures=True)
 
 
+def _execute_retrieve_step(step, now=None):
+    """Search this organization's documents and store the matches in the output.
+
+    Retrieval never calls the AI provider, so it costs no tokens and writes no
+    ``AIUsageRecord``. The output shape is stable: ``query``, ``count``,
+    ``chunks`` (document, chunk index, text) and the joined ``text`` that a
+    later AI step reads as ``steps.<name>.text``.
+    """
+    definition = step.run.workflow_version.definition
+    step_definition = definition["steps"][step.step_index]
+    template = str(step_definition.get("query_template") or "").strip()
+    query = _retrieve_query(step, step_definition)
+    results = search_chunks(
+        organization=step.organization,
+        query=query,
+        top_k=step_definition.get("top_k") or 3,
+        # Without a template the query is the whole payload: match any of its
+        # terms instead of requiring all of them at once.
+        match_any=not template,
+    )
+    step.output = {
+        "query": query,
+        "count": len(results),
+        "chunks": results,
+        "text": "\n\n".join(item["text"] for item in results),
+    }
+
+
+def _retrieve_query(step, step_definition) -> str:
+    """Render the step's query template, or fall back to the whole input."""
+    template = str(step_definition.get("query_template") or "").strip()
+    if template:
+        # Same ``$placeholder`` renderer as HTTP/Slack: a missing key raises
+        # DeliveryError and the step retries with the existing backoff.
+        return render_template(template, build_context(step.run)).strip()[:500]
+
+    input_data = step.run.input if isinstance(step.run.input, dict) else {}
+    scalars = [
+        str(value) for value in input_data.values() if isinstance(value, (str, int, float, bool))
+    ]
+    return " ".join(scalars).strip()[:500]
+
+
+def _previous_step_outputs(step) -> dict:
+    """Outputs of the steps that already ran, keyed by step name.
+
+    Empty when the AI step is first (the editor's default), so existing
+    linear workflows keep the exact same payload they had.
+    """
+    definition_steps = step.run.workflow_version.definition.get("steps", [])
+    if not definition_steps[: step.step_index]:
+        return {}
+
+    outputs = {}
+    previous_runs = (
+        StepRun.objects.filter(
+            run=step.run,
+            step_index__lt=step.step_index,
+            status=StepRun.Status.SUCCEEDED,
+        )
+        .order_by("step_index")
+        .values("step_name", "output")
+    )
+    for previous in previous_runs:
+        if isinstance(previous["output"], dict):
+            outputs[previous["step_name"]] = previous["output"]
+    return outputs
+
+
 def _execute_ai_step(step, provider, now=None):
     now = now or timezone.now()
     definition = step.run.workflow_version.definition
     step_definition = definition["steps"][step.step_index]
+    # Previous step outputs (retrieved context) are part of the input payload,
+    # which also means they count towards AI_MAX_INPUT_CHARS.
+    input_payload = dict(step.run.input) if isinstance(step.run.input, dict) else {}
+    previous_outputs = _previous_step_outputs(step)
+    if previous_outputs:
+        input_payload = {**input_payload, "steps": previous_outputs}
     request = AIRequest(
         prompt=step_definition["prompt"],
-        input=step.run.input,
+        input=input_payload,
         max_output_tokens=min(int(settings.AI_MAX_OUTPUT_TOKENS), 8000),
         timeout_seconds=min(max(float(settings.AI_TIMEOUT_SECONDS), 0.1), 300.0),
     )
@@ -898,6 +974,8 @@ def execute_step(step, *, provider=None, client=None, now=None):
             return step
         if step.step_type == StepType.AI:
             _execute_ai_step(step, provider or get_ai_provider(), now=now)
+        elif step.step_type == StepType.RETRIEVE:
+            _execute_retrieve_step(step, now=now)
         else:
             deliver_step(step, client or get_http_client())
     except Exception as exc:  # noqa: BLE001 - worker boundary records any failure

@@ -359,3 +359,28 @@ def test_detail_page_links_to_the_canvas(client):
 
     assert response.status_code == 200
     assert reverse("workflows:canvas", args=[workflow.id]) in response.content.decode()
+
+
+def test_renders_the_retrieve_step():
+    retrieve = {
+        "type": "retrieve",
+        "name": "Search documents",
+        "query_template": "$email",
+        "top_k": 3,
+    }
+
+    svg = render_workflow_canvas(definition(ai_step(), retrieve))
+
+    assert svg.count('data-step="') == 2
+    assert ">RETRIEVE<" in svg
+    assert "Search documents" in svg
+    assert "$email" in svg
+
+
+def test_renders_a_retrieve_step_without_a_query():
+    retrieve = {"type": "retrieve", "name": "Search documents"}
+
+    svg = render_workflow_canvas(definition(retrieve))
+
+    assert ">RETRIEVE<" in svg
+    assert "search all documents" in svg

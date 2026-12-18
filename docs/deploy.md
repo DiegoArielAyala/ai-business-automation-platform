@@ -176,3 +176,5 @@ Todas documentadas en `.env.example`. Las críticas:
 | `TRUST_X_FORWARDED_FOR` | `True` (ya en production settings) |
 | `RUN_RETENTION_DAYS` | `30` (o el que definas) |
 | `API_ENABLED` | `False` hasta que quieras exponer la API pública |
+| `DOC_MAX_FILE_BYTES` / `DOC_ORG_MAX_COUNT` | `512000` / `50` por organización (subida de documentos) |
+| `RETRIEVE_MAX_CHARS` | `2000` de texto por paso `retrieve` (debe sumar menos que `AI_MAX_INPUT_CHARS`) |

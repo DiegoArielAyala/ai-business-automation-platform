@@ -37,6 +37,7 @@ LOCAL_APPS = [
     "apps.executions",
     "apps.ai",
     "apps.api",
+    "apps.documents",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + LOCAL_APPS
@@ -159,6 +160,18 @@ API_REQUESTS_PER_MINUTE = env.int("API_REQUESTS_PER_MINUTE", default=60)
 API_AUTH_MAX_ATTEMPTS = env.int("API_AUTH_MAX_ATTEMPTS", default=30)
 # Runs created through the API, per workflow per minute.
 API_RUNS_PER_MINUTE = env.int("API_RUNS_PER_MINUTE", default=10)
+
+# Documents and retrieval (phase 6 RAG, ADR 0013). Text is stored in
+# PostgreSQL — there is no media/ directory and no embedding provider.
+DOC_MAX_FILE_BYTES = env.int("DOC_MAX_FILE_BYTES", default=512_000)
+# Documents per organization (resolved through apps.accounts.plans.get_limit,
+# so a plan can raise it).
+DOC_ORG_MAX_COUNT = env.int("DOC_ORG_MAX_COUNT", default=50)
+DOC_MAX_CHUNKS = env.int("DOC_MAX_CHUNKS", default=200)
+DOC_CHUNK_MAX_CHARS = env.int("DOC_CHUNK_MAX_CHARS", default=1500)
+# Characters one retrieve step may return. Keep RETRIEVE_MAX_CHARS plus the
+# prompt and the run input below AI_MAX_INPUT_CHARS, or the AI step is blocked.
+RETRIEVE_MAX_CHARS = env.int("RETRIEVE_MAX_CHARS", default=2000)
 
 LOGIN_REDIRECT_URL = "core:dashboard"
 LOGOUT_REDIRECT_URL = "accounts:login"

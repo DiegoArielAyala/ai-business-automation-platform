@@ -16,6 +16,7 @@
         <div class="flex items-center gap-4 text-sm">
           {% if request.user.is_authenticated %}
             <a href="{% url 'workflows:list' %}" class="text-slate-300 transition hover:text-white">Workflows</a>
+            <a href="{% url 'documents:list' %}" class="text-slate-300 transition hover:text-white">Documents</a>
             {% if request.membership.role == "owner" %}
               <a href="{% url 'accounts:members' %}" class="text-slate-300 transition hover:text-white">Members</a>
               <a href="{% url 'accounts:billing' %}" class="text-slate-300 transition hover:text-white">Billing</a>

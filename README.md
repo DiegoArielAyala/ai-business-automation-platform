@@ -29,6 +29,8 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Conditional steps: any step can declare a bounded `when` condition (dot path over run input or previous step outputs, fixed operators); the worker skips the step when it does not hold, and a skipped AI step never calls the provider or consumes quota.
 - Read-only visual canvas (`workflows/<id>/canvas/`) that renders a published version as server-side SVG: one node per step with type, detail and conditions, plus a version selector.
 - Public JSON API (`/api/v1/`) authenticated with hashed, revocable API keys managed at `/api/keys/`; disabled until `API_ENABLED=True`, org-scoped by the key itself, and rate limited per IP, per key and per workflow.
+- Owner/member role enforcement with a Members page (change role, deactivate, expiring single-use invitation links) and plan-based limits behind a Billing page — no payment provider.
+- Document uploads (`.txt`, `.md`, `.csv`, `.json`) stored as text in PostgreSQL, chunked and searched with full-text search; a `retrieve` workflow step feeds the matches to the next AI step.
 - Post-deploy smoke test (`manage.py smoke_test`) with synthetic data.
 - Portable Docker deploy (web + worker + Postgres + Caddy/TLS); runbook in `docs/deploy.md`.
 - Minimal responsive UI with Tailwind CSS.
@@ -214,6 +216,16 @@ Errors are always `{"error": "..."}` (401/403/404/405/400/429 with `Retry-After`
 
 **Billing.** There is no payment provider. `Organization.plan` (`free`/`pro`) selects which limits apply, and `apps/accounts/plans.py` resolves every per-organization limit through `get_limit()`: a plan override wins when the tier defines the name, otherwise the Django setting applies — the settings *are* the free tier. `/accounts/billing/` shows the plan, this month's usage (runs, AI tokens, members) and the effective limits. Only staff can change a plan, in the Django admin, because a self-serve switch would raise the AI budget without any payment behind it. Any new limit must be read with `get_limit()`, or it silently ignores plans. See ADR 0012.
 
+## Documents and retrieval (phase 6)
+
+**Uploads.** `/documents/` accepts plain text only — `.txt`, `.md`, `.csv`, `.json` (extension allowlist, `DOC_MAX_FILE_BYTES` = 512 KB, strict UTF-8, NUL bytes rejected, `DOC_ORG_MAX_COUNT` per organization through `get_limit()`). The stored name is the basename, never a client-supplied path, and **nothing is written to disk**: the text lives in `Document`/`DocumentChunk` rows in PostgreSQL. Every read is organization-scoped (foreign ids answer 404).
+
+**Search.** `search_chunks()` ranks with PostgreSQL full-text search (`simple` config) plus an `icontains` fallback for partial words; queries are always bound through the ORM. It is capped by `top_k` ≤ 10 and `RETRIEVE_MAX_CHARS` per execution. Retrieval **never calls the AI provider**: no tokens, no `AIUsageRecord`, no external cost.
+
+**The `retrieve` step.** An additive step type (`SCHEMA_VERSION` stays `1`) with a `$placeholder` `query_template` — or the whole run payload when empty — and `top_k`. Its matches are stored in the step output like any other step (visible in the run detail, the canvas and the API), so conditions can read `steps.<name>.count`. The next AI step receives previous outputs under `input.steps`, which also counts towards `AI_MAX_INPUT_CHARS`; AI-first workflows without previous steps keep their exact existing payload. The editor exposes it as "Search my documents first".
+
+Trade-off: search is lexical, so synonyms and cross-language matches are not found until embeddings exist — `search_chunks()` is the single place to replace. See ADR 0013.
+
 ## Project layout
 
 ```
@@ -222,6 +234,7 @@ apps/
   ai/            Provider interface and FakeAIProvider
   api/           Public JSON API and API keys
   core/          Base models, tenancy helpers, middleware, health
+  documents/     Document upload, chunking, full-text search
   executions/    WorkflowRun/StepRun records, leases, worker, delivery, retries
   workflows/     Workflow identity, immutable versions, editor
 config/          Django settings and entry points

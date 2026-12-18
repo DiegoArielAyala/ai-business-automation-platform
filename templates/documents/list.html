@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Documents | AI Business Automation Platform{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-start justify-between gap-4">
+  <div>
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Knowledge base</p>
+    <h1 class="mt-1 text-3xl font-semibold tracking-tight">Documents</h1>
+    <p class="mt-2 max-w-2xl text-sm text-slate-500">
+      Text files your workflows can search with a <strong>retrieve</strong> step. The file is
+      stored as text in the database, split into chunks, and searched with PostgreSQL
+      full-text search — no embeddings and no AI calls.
+    </p>
+  </div>
+  <a href="{% url 'core:dashboard' %}" class="text-sm text-slate-500 transition hover:text-slate-900">Back</a>
+</div>
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <div class="card lg:col-span-1">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Upload a document</p>
+    <form method="post" action="{% url 'documents:list' %}" enctype="multipart/form-data" class="mt-4 space-y-4">
+      {% csrf_token %}
+      <div>
+        <label for="document-file" class="mb-1.5 block text-sm font-medium text-slate-700">File</label>
+        <input type="file" id="document-file" name="file" required accept=".txt,.md,.csv,.json">
+      </div>
+      <button type="submit" class="btn-primary">Upload</button>
+    </form>
+    <p class="mt-3 text-xs text-slate-500">
+      <code class="font-mono">.txt</code>, <code class="font-mono">.md</code>,
+      <code class="font-mono">.csv</code> or <code class="font-mono">.json</code>, UTF-8,
+      up to {{ max_bytes }} bytes. {{ used }}/{{ limit }} documents used in this organization.
+    </p>
+  </div>
+
+  <div class="card lg:col-span-2">
+    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Your documents</p>
+    {% if documents %}
+      <table class="mt-4 w-full text-sm">
+        <thead>
+          <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+            <th class="py-2 pr-4 font-semibold">Name</th>
+            <th class="py-2 pr-4 font-semibold">Type</th>
+            <th class="py-2 pr-4 font-semibold">Size</th>
+            <th class="py-2 pr-4 font-semibold">Chunks</th>
+            <th class="py-2 pr-4 font-semibold">Uploaded</th>
+            <th class="py-2 font-semibold"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for document in documents %}
+            <tr class="border-b border-slate-100">
+              <td class="py-3 pr-4 font-medium text-slate-900">{{ document.name }}</td>
+              <td class="py-3 pr-4 text-slate-500">{{ document.get_file_type_display }}</td>
+              <td class="py-3 pr-4 text-slate-500">{{ document.size_bytes }} B</td>
+              <td class="py-3 pr-4 text-slate-500">{{ document.chunk_count }}</td>
+              <td class="py-3 pr-4 text-slate-500">{{ document.created_at|date:"Y-m-d H:i" }}</td>
+              <td class="py-3 text-right whitespace-nowrap">
+                <a href="{% url 'documents:download' document.pk %}" class="text-xs font-medium text-slate-700 transition hover:text-slate-900">Download</a>
+                <form method="post" action="{% url 'documents:delete' document.pk %}" class="ml-3 inline">
+                  {% csrf_token %}
+                  <button type="submit" class="text-xs font-medium text-red-600 transition hover:text-red-800">Delete</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="mt-4 text-sm text-slate-500">No documents yet.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mt-6">
+  <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Using documents in a workflow</p>
+  <p class="mt-3 text-sm text-slate-600">
+    Add a <strong>retrieve</strong> step before the AI step (or send a workflow through the API
+    with <code class="font-mono text-xs">{"type": "retrieve", "query_template": "$email"}</code>).
+    Its matches are stored in the step output: the next AI step receives them in its input
+    payload under <code class="font-mono text-xs">steps.&lt;step name&gt;.text</code>, which also
+    counts towards <code class="font-mono text-xs">AI_MAX_INPUT_CHARS</code>.
+  </p>
+</div>
+{% endblock %}

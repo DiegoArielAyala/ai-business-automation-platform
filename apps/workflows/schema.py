@@ -227,6 +227,11 @@ class StepType(StrEnum):
     AI = "ai"
     HTTP = "http"
     SLACK = "slack"
+    RETRIEVE = "retrieve"
+
+
+MAX_RETRIEVE_TOP_K = 10
+DEFAULT_RETRIEVE_TOP_K = 3
 
 
 class _StepBase(BaseModel):
@@ -282,7 +287,24 @@ class SlackStep(_StepBase):
             raise ValueError(str(exc)) from exc
 
 
-StepDefinition = Annotated[AiStep | HttpStep | SlackStep, Field(discriminator="type")]
+class RetrieveStep(_StepBase):
+    """Search this organization's documents and expose the matches.
+
+    Pure PostgreSQL full-text search: no provider call, no token cost. The
+    matches are stored in the step output like any other step, so conditions
+    and a later AI step can read ``steps.<name>.text``.
+    """
+
+    type: Literal["retrieve"] = "retrieve"
+    # ``$placeholder`` template rendered against the run input. Empty means
+    # "search with the whole input payload".
+    query_template: str = Field(default="", max_length=2000)
+    top_k: int = Field(default=DEFAULT_RETRIEVE_TOP_K, ge=1, le=MAX_RETRIEVE_TOP_K)
+
+
+StepDefinition = Annotated[
+    AiStep | HttpStep | SlackStep | RetrieveStep, Field(discriminator="type")
+]
 
 
 class WorkflowDefinition(BaseModel):

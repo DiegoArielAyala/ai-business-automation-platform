@@ -428,3 +428,41 @@ def test_run_now_is_scoped_to_active_organization(client):
 
     assert response.status_code == 404
     assert WorkflowRun.objects.count() == 0
+
+
+def test_create_workflow_can_include_a_retrieve_step(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+    payload = slack_payload(use_documents="on", retrieve_query="$email $message")
+
+    response = client.post(reverse("workflows:create"), payload)
+
+    assert response.status_code == 302
+    steps = Workflow.objects.get(name="Lead triage").versions.get().definition["steps"]
+    assert [step["type"] for step in steps] == ["retrieve", "ai", "slack"]
+    assert steps[0]["name"] == "Search documents"
+    assert steps[0]["query_template"] == "$email $message"
+    assert steps[0]["top_k"] == 3
+
+
+def test_create_workflow_without_documents_has_no_retrieve_step(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    response = client.post(reverse("workflows:create"), slack_payload())
+
+    assert response.status_code == 302
+    steps = Workflow.objects.get(name="Lead triage").versions.get().definition["steps"]
+    assert [step["type"] for step in steps] == ["ai", "slack"]
+
+
+def test_create_page_shows_the_document_option(client):
+    membership = MembershipFactory()
+    client.force_login(membership.user)
+
+    response = client.get(reverse("workflows:create"))
+    content = response.content.decode()
+
+    assert response.status_code == 200
+    assert "Search my documents first" in content
+    assert "Document search query" in content
