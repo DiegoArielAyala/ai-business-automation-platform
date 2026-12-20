@@ -352,3 +352,14 @@ Fases 1-5 y 4 cerradas. Fase 6 en curso. Queda:
 1. Despliegue real siguiendo `docs/deploy.md` + `smoke_test` post-deploy (y `ai_smoke` contra Gemini si se usa el proveedor real).
 2. Fase 6 completada en cuanto a extensiones (canvas, API keys, billing/roles y RAG/documentos entregados); queda solo desplegar y smoke-testear.
 3. Deuda: costo estimado por llamada IA (ADR 0006) y, opcional, E2E completo con proveedor real en un entorno de demo.
+
+**Ensayo de deploy local (2026-12-18):** se ejecutó el runbook completo de `docs/deploy.md` en esta máquina con `docker-compose.deploy.yml` (proyecto `deploy-rehearsal`, `.env` aparte con secretos generados, fuera del repo): build de la imagen, `migrate` sobre BD nueva, `up` de web + worker + db + caddy, y verificación:
+
+- `GET /health/` → `200 {"status": "ok", "database": true}` por HTTP (308 a HTTPS) y por HTTPS con el certificado interno de Caddy para `localhost`.
+- `/accounts/signup/` y `/accounts/login/` → 200 (collectstatic/whitenoise OK: `/static/css/app.css` → 200), `/documents/` anónimo → 302 a login, `/api/v1/` → `403 {"error": "The API is disabled."}` (API apagada por defecto, como está diseñado).
+- `manage.py smoke_test` **dentro del stack** → PASSED (run sintético creado, worker real, limpieza).
+- Logs de producción en JSON (una línea por evento) y worker con lease activo.
+
+**Bug encontrado y corregido:** `docker-compose.deploy.yml` no pasaba `DEMO_DOMAIN` al contenedor `caddy`, así que el `{$DEMO_DOMAIN}` del `Caddyfile` quedaba vacío y Caddy entraba en crash-loop (`unrecognized global option: reverse_proxy`). Ahora el servicio declara `DEMO_DOMAIN: ${DEMO_DOMAIN:?...}` → falla temprano y con mensaje claro si falta, y arranca bien si existe.
+
+Pendiente para el despliegue real: servidor (VM Oracle Cloud u otro), DNS apuntando al servidor, `.env` de producción con `DJANGO_ALLOWED_HOSTS`/`DEMO_DOMAIN`/`POSTGRES_PASSWORD` y el checklist de `docs/deploy.md`. El ensayo no valida el certificado Let's Encrypt real (solo el CA interno de Caddy) ni el rate limiting con IP real detrás del proxy.

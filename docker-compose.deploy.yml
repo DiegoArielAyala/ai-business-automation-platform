@@ -48,6 +48,10 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    environment:
+      # The Caddyfile uses {$DEMO_DOMAIN}; compose does not pass .env values
+      # to containers on its own, so the site block must be given explicitly.
+      DEMO_DOMAIN: ${DEMO_DOMAIN:?set DEMO_DOMAIN in .env}
     ports:
       - "80:80"
       - "443:443"
