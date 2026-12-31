@@ -133,6 +133,9 @@ RUN_RETENTION_DAYS = env.int("RUN_RETENTION_DAYS", default=30)
 # Worker. A lease must outlive the slowest step; otherwise a live worker can be
 # mistaken for a dead one and the step can be executed twice.
 WORKER_LEASE_SECONDS = env.int("WORKER_LEASE_SECONDS", default=300)
+# How often a worker extends the lease of the step it is executing. Keep this
+# well below WORKER_LEASE_SECONDS (0 disables the heartbeat).
+WORKER_HEARTBEAT_SECONDS = env.float("WORKER_HEARTBEAT_SECONDS", default=60)
 WORKER_ID = env("WORKER_ID", default="")
 
 # Outbound URL policy (SSRF). Private/local targets are always blocked except

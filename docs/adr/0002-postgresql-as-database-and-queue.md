@@ -19,12 +19,12 @@ Use PostgreSQL as the source of truth and as the initial job queue.
 - Enqueueing happens in the same transaction as the state change, avoiding dual writes.
 - Steps have attempts, backoff, a lease, and a terminal failed state.
 - Expired leases are recovered automatically, and a fencing token prevents a stalled worker from overwriting a newer claim.
-- A heartbeat for unusually long steps is planned; V1 uses a lease longer than the slowest expected step.
+- A heartbeat thread renews active leases while a step executes, so long-running steps are not mistaken for dead workers.
 - Side effects must be idempotent because delivery is at-least-once.
 
 The worker is the same codebase, started with a management command. It is not a paid service.
 
-V1 implementation status: claiming with `SKIP LOCKED`, ordered steps, lease-based crash recovery, fencing tokens, AI execution, Slack/HTTP delivery, request timeouts, attempt counting, exponential backoff, and terminal failure are implemented. Expired leases are recovered automatically and requeued or failed; a stale worker cannot overwrite a newer claim. HTTP requests carry a stable idempotency key for receivers that deduplicate. Jitter, a heartbeat thread for unusually long steps, and worker-side deduplication are still planned; delivery remains at-least-once.
+V1 implementation status: claiming with `SKIP LOCKED`, ordered steps, lease-based crash recovery, fenced lease heartbeats, fencing tokens, AI execution, Slack/HTTP delivery, request timeouts, attempt counting, exponential backoff, and terminal failure are implemented. Expired leases are recovered automatically and requeued or failed; a stale worker cannot overwrite or extend a newer claim. HTTP requests carry a stable idempotency key for receivers that deduplicate. Jitter and worker-side deduplication are still planned; delivery remains at-least-once.
 
 ## Alternatives considered
 

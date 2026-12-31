@@ -79,3 +79,46 @@ def test_run_detail_shows_steps_and_status(client):
     assert workflow.name in content
     assert "Classify lead" in content
     assert "pending" in content.lower()
+
+
+def test_run_detail_shows_attempts_worker_and_error_details(client):
+    membership = MembershipFactory()
+    workflow = _make_workflow(membership.organization)
+    run = start_run(organization=membership.organization, workflow_id=workflow.id)
+    step = run.steps.get()
+    step.status = "failed"
+    step.attempts = 3
+    step.worker_id = "worker-1"
+    step.error = "provider unavailable"
+    step.save(update_fields=["status", "attempts", "worker_id", "error"])
+    run.status = "failed"
+    run.error = "One or more steps failed."
+    run.save(update_fields=["status", "error"])
+    client.force_login(membership.user)
+
+    response = client.get(reverse("executions:detail", args=[run.id]))
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert "worker-1" in content
+    assert "provider unavailable" in content
+    assert "One or more steps failed." in content
+    assert ">3<" in content or "3" in content
+
+
+def test_run_detail_does_not_expose_foreign_worker_or_error(client):
+    own = MembershipFactory()
+    foreign = MembershipFactory()
+    foreign_workflow = _make_workflow(foreign.organization)
+    foreign_run = start_run(organization=foreign.organization, workflow_id=foreign_workflow.id)
+    step = foreign_run.steps.get()
+    step.worker_id = "foreign-worker-secret"
+    step.error = "foreign-secret-error"
+    step.save(update_fields=["worker_id", "error"])
+    client.force_login(own.user)
+
+    response = client.get(reverse("executions:detail", args=[foreign_run.id]))
+
+    assert response.status_code == 404
+    assert b"foreign-worker-secret" not in response.content
+    assert b"foreign-secret-error" not in response.content

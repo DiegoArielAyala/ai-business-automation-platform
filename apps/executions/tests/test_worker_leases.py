@@ -1,9 +1,11 @@
 import threading
+import time
 from datetime import timedelta
 
 import pytest
 from django.conf import settings
 from django.db import connections, transaction
+from django.test import override_settings
 from django.utils import timezone
 
 from apps.accounts.tests.factories import OrganizationFactory
@@ -16,6 +18,7 @@ from apps.executions.services import (
     execute_step,
     process_one_step,
     recover_expired_steps,
+    renew_step_lease,
     start_run,
 )
 from apps.workflows.services import create_workflow_version
@@ -271,3 +274,127 @@ def test_claim_step_skips_a_row_locked_by_another_worker():
         thread.join(timeout=10)
 
     assert not thread.is_alive()
+
+
+def test_renew_step_lease_extends_owned_lease():
+    make_run()
+    start = timezone.now()
+    step = claim_step(now=start, worker_id="worker-a")
+    renewed_at = start + timedelta(seconds=10)
+
+    renewed = renew_step_lease(step, now=renewed_at)
+
+    step.refresh_from_db()
+    assert renewed is True
+    assert step.leased_until == renewed_at + timedelta(seconds=settings.WORKER_LEASE_SECONDS)
+    assert step.worker_id == "worker-a"
+    assert step.status == StepRun.Status.RUNNING
+
+
+def test_renew_step_lease_does_not_touch_a_lost_lease():
+    make_run()
+    start = timezone.now()
+    stale_step = claim_step(now=start, worker_id="worker-a")
+    expired_at = start + timedelta(seconds=settings.WORKER_LEASE_SECONDS + 1)
+    recover_expired_steps(now=expired_at)
+    fresh_at = expired_at + timedelta(seconds=2)
+    fresh_step = claim_step(now=fresh_at, worker_id="worker-b")
+
+    renewed = renew_step_lease(stale_step, now=fresh_at)
+
+    fresh_step.refresh_from_db()
+    assert renewed is False
+    assert fresh_step.lease_id != stale_step.lease_id
+    assert fresh_step.leased_until == fresh_at + timedelta(seconds=settings.WORKER_LEASE_SECONDS)
+
+
+@override_settings(WORKER_LEASE_SECONDS=1, WORKER_HEARTBEAT_SECONDS=0.1)
+@pytest.mark.django_db(transaction=True)
+def test_execute_step_renews_lease_while_work_is_running():
+    run = make_run()
+    step = claim_step()
+    claimed_lease = StepRun.objects.get(pk=step.pk).leased_until
+
+    class SlowProvider:
+        name = "slow"
+        model = "slow-model"
+
+        def run(self, request):
+            time.sleep(0.35)
+            current = StepRun.objects.get(pk=step.pk)
+            self.leased_until_during_run = current.leased_until
+            return FakeAIProvider(output={"category": "hot"}).run(request)
+
+    provider = SlowProvider()
+    execute_step(step, provider=provider)
+
+    step.refresh_from_db()
+    run.refresh_from_db()
+    assert step.status == StepRun.Status.SUCCEEDED
+    assert run.status == WorkflowRun.Status.SUCCEEDED
+    assert provider.leased_until_during_run > claimed_lease
+    # The heartbeat stops before completion, so it cannot write to a finished step.
+    assert step.lease_id is None
+    assert step.leased_until is None
+    assert step.worker_id == ""
+
+
+@override_settings(WORKER_LEASE_SECONDS=1, WORKER_HEARTBEAT_SECONDS=100)
+@pytest.mark.django_db(transaction=True)
+def test_heartbeat_interval_is_capped_below_the_lease():
+    make_run()
+    step = claim_step()
+    claimed_lease = StepRun.objects.get(pk=step.pk).leased_until
+
+    class SlowProvider:
+        name = "slow"
+        model = "slow-model"
+
+        def run(self, request):
+            time.sleep(0.8)
+            self.leased_until_during_run = StepRun.objects.get(pk=step.pk).leased_until
+            return FakeAIProvider(output={"category": "hot"}).run(request)
+
+    provider = SlowProvider()
+    execute_step(step, provider=provider)
+
+    assert provider.leased_until_during_run > claimed_lease
+    assert recover_expired_steps(now=timezone.now()) == []
+
+
+@override_settings(WORKER_LEASE_SECONDS=1, WORKER_HEARTBEAT_SECONDS=0.1)
+@pytest.mark.django_db(transaction=True)
+def test_long_running_step_is_not_recovered_while_heartbeat_is_active():
+    run = make_run()
+    step = claim_step()
+    step_id = step.pk
+    observed = {}
+
+    class SlowProvider:
+        name = "slow"
+        model = "slow-model"
+
+        def run(self, request):
+            time.sleep(1.4)
+            return FakeAIProvider(output={"category": "hot"}).run(request)
+
+    def run_step():
+        try:
+            execute_step(step, provider=SlowProvider())
+        finally:
+            connections.close_all()
+
+    worker = threading.Thread(target=run_step)
+    worker.start()
+    time.sleep(1.1)
+    observed["recovered"] = recover_expired_steps(now=timezone.now())
+    observed["mid_status"] = StepRun.objects.get(pk=step_id).status
+    worker.join(timeout=10)
+
+    final = StepRun.objects.get(pk=step_id)
+    run.refresh_from_db()
+    assert not worker.is_alive()
+    assert observed["recovered"] == []
+    assert observed["mid_status"] == StepRun.Status.RUNNING
+    assert final.status == StepRun.Status.SUCCEEDED
+    assert run.status == WorkflowRun.Status.SUCCEEDED

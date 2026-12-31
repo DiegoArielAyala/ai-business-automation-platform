@@ -5,6 +5,7 @@ import socket
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import timedelta
+from threading import Event, Thread
 from uuid import uuid4
 
 from django.conf import settings
@@ -492,6 +493,62 @@ def _owned_step(step):
     )
 
 
+def renew_step_lease(step, *, now=None, lease_seconds=None):
+    """Extend this worker's lease while a long step is still running.
+
+    The update is fenced by ``lease_id`` so a stale worker cannot revive a step
+    that was already recovered and claimed by someone else.
+    """
+    now = now or timezone.now()
+    lease_seconds = settings.WORKER_LEASE_SECONDS if lease_seconds is None else lease_seconds
+    leased_until = now + timedelta(seconds=lease_seconds)
+    updated = StepRun.objects.filter(
+        pk=step.pk,
+        status=StepRun.Status.RUNNING,
+        lease_id=step.lease_id,
+    ).update(leased_until=leased_until, updated_at=now)
+    if updated:
+        step.leased_until = leased_until
+    return bool(updated)
+
+
+def _start_lease_heartbeat(step):
+    """Renew the lease periodically until the returned stop function is called."""
+    interval = float(getattr(settings, "WORKER_HEARTBEAT_SECONDS", 0) or 0)
+    lease_seconds = float(settings.WORKER_LEASE_SECONDS)
+    # Never let a misconfigured heartbeat interval exceed a third of the lease;
+    # otherwise the lease could expire before the first renewal.
+    if interval > 0 and lease_seconds > 0:
+        interval = min(interval, lease_seconds / 3)
+    if interval <= 0:
+        return lambda: None
+
+    stop = Event()
+
+    def beat():
+        try:
+            while not stop.wait(interval):
+                try:
+                    if not renew_step_lease(step):
+                        logger.warning(
+                            "Lease heartbeat stopped for step %s: lease was lost.", step.pk
+                        )
+                        break
+                except Exception:  # noqa: BLE001 - heartbeat must not kill the step
+                    logger.warning("Lease heartbeat failed for step %s.", step.pk, exc_info=True)
+        finally:
+            connection.close()
+
+    thread = Thread(target=beat, name=f"step-lease-{step.pk}", daemon=True)
+    thread.start()
+
+    def stop_heartbeat():
+        stop.set()
+        thread.join(timeout=interval + 1)
+
+    return stop_heartbeat
+
+
 def _estimate_total_tokens(request: AIRequest) -> int:
     # Cheap deterministic estimate used for preflight quota checks.
     text = request.prompt + "\n" + json.dumps(request.input, sort_keys=True, ensure_ascii=False)
@@ -965,6 +1022,7 @@ def execute_step(step, *, provider=None, client=None, now=None):
     if step.lease_id is None:
         raise ValueError("Step must be claimed before it can be executed.")
 
+    stop_heartbeat = _start_lease_heartbeat(step)
     try:
         step_definition = step.run.workflow_version.definition["steps"][step.step_index]
         if not _condition_holds(step, step_definition):
@@ -982,6 +1040,8 @@ def execute_step(step, *, provider=None, client=None, now=None):
         logger.warning("Step %s failed: %s", step.pk, _bounded_error(exc))
         _retry_or_fail(step, exc, now)
         return step
+    finally:
+        stop_heartbeat()
 
     _complete_step(step, now)
     return step

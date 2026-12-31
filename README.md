@@ -20,7 +20,7 @@ A SaaS platform to automate business processes with integrations, workflows, and
 - Linear workflow creation (AI step followed by Slack or HTTP) with immutable, validated versions.
 - Workflow list and read-only detail views showing the stored definition.
 - Execution records pinned to the exact workflow version, with one row per step.
-- PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, leases with crash recovery, fencing tokens, AI execution, Slack/HTTP delivery, and exponential-backoff retries.
+- PostgreSQL-backed step worker: ordered step claiming with `FOR UPDATE SKIP LOCKED`, leases with heartbeat, crash recovery, fencing tokens, AI execution, Slack/HTTP delivery, and exponential-backoff retries.
 - Provider-agnostic AI layer with a deterministic `FakeAIProvider`; `GeminiAIProvider` behind the same interface, off by default and enabled only with `AI_PROVIDER=gemini` plus `GEMINI_API_KEY`.
 - Health endpoint at `/health/`, structured JSON logs in production.
 - Data retention (`purge_old_runs`) and auth rate limiting (login/signup).
@@ -117,7 +117,8 @@ A small worker process runs in the same codebase; there is no Redis or Celery in
 - Claiming a step sets `lease_id`, `leased_until`, and `worker_id`. The lease is a crash detector; `lease_id` is a fencing token.
 - Before claiming new work, the worker recovers `RUNNING` steps whose lease expired. It requeues them with backoff, or marks them `FAILED` if the last attempt was already used.
 - Completion and failure updates are conditional on `status=RUNNING` and the current `lease_id`. A stalled worker that wakes up after its lease was reclaimed cannot overwrite the new worker's result.
-- `WORKER_LEASE_SECONDS` defaults to 300 and must be longer than the slowest step. Set `WORKER_ID` to name a worker; otherwise it uses hostname, PID, and a random suffix. Start several `make worker` processes to scale horizontally; they coordinate through the database.
+- A heartbeat thread renews `leased_until` every `WORKER_HEARTBEAT_SECONDS` (default 60, capped at a third of the lease) while the step runs, and stops before the step is finalized. Renewal is fenced by `lease_id`, so a worker that lost its lease cannot extend it.
+- `WORKER_LEASE_SECONDS` defaults to 300; `WORKER_HEARTBEAT_SECONDS` defaults to 60. Set `WORKER_ID` to name a worker; otherwise it uses hostname, PID, and a random suffix. Start several `make worker` processes to scale horizontally; they coordinate through the database.
 - Idempotency is at-least-once: the HTTP idempotency key stays stable across retries, but receivers must deduplicate. Slack incoming webhooks do not offer a deduplication key.
 
 ### Delivery contract
@@ -136,7 +137,7 @@ A small worker process runs in the same codebase; there is no Redis or Celery in
 - Serialized AI output is rejected above `AI_MAX_OUTPUT_CHARS` (default 16000) instead of being stored.
 - Error messages and worker logs only keep the URL origin (`redact_url`): path, query, and fragments — where Slack tokens and API keys live — are replaced with `<redacted>`.
 
-Known limitations: there is no heartbeat thread yet, so a step that legitimately runs longer than `WORKER_LEASE_SECONDS` can be reclaimed and executed twice. Keep the lease above the slowest step. Delivery is at-least-once: a crash after the external call but before the step is marked `SUCCEEDED` can resend it.
+Known limitations: the heartbeat relies on a live DB connection and the worker process; a pause longer than `WORKER_LEASE_SECONDS` (e.g. process frozen or network partition) can still let the step be reclaimed and executed twice. Delivery is at-least-once: a crash after the external call but before the step is marked `SUCCEEDED` can resend it.
 
 ### Outbound URL policy (SSRF)
 
