@@ -80,6 +80,10 @@
           <th class="py-2 pr-4 font-semibold">Status</th>
           <th class="py-2 pr-4 font-semibold">Attempts</th>
           <th class="py-2 pr-4 font-semibold">Worker</th>
+          <th class="py-2 pr-4 font-semibold">Started</th>
+          <th class="py-2 pr-4 font-semibold">Finished</th>
+          <th class="py-2 pr-4 font-semibold">Next attempt</th>
+          <th class="py-2 pr-4 font-semibold">Lease until</th>
           <th class="py-2 pr-4 font-semibold">Error</th>
         </tr>
       </thead>
@@ -92,12 +96,16 @@
             <td class="py-3 pr-4"><span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{{ step.obj.status }}</span></td>
             <td class="py-3 pr-4 text-slate-600">{{ step.obj.attempts }}</td>
             <td class="py-3 pr-4 font-mono text-xs text-slate-500">{{ step.obj.worker_id|default:"-" }}</td>
+            <td class="py-3 pr-4 text-slate-500">{% if step.obj.started_at %}{{ step.obj.started_at|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</td>
+            <td class="py-3 pr-4 text-slate-500">{% if step.obj.finished_at %}{{ step.obj.finished_at|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</td>
+            <td class="py-3 pr-4 text-slate-500">{% if step.obj.next_attempt_at %}{{ step.obj.next_attempt_at|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</td>
+            <td class="py-3 pr-4 text-slate-500">{% if step.obj.leased_until %}{{ step.obj.leased_until|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</td>
             <td class="py-3 pr-4 text-rose-700">{{ step.obj.error|default:"-" }}</td>
           </tr>
           {% if step.output_preview %}
             <tr>
               <td></td>
-              <td colspan="6" class="pb-4 pr-4">
+              <td colspan="10" class="pb-4 pr-4">
                 <pre class="overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-800">{{ step.output_preview }}</pre>
                 {% if step.output_full %}
                   <details class="mt-2">

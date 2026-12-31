@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import pytest
 from django.urls import reverse
 
@@ -122,3 +124,38 @@ def test_run_detail_does_not_expose_foreign_worker_or_error(client):
     assert response.status_code == 404
     assert b"foreign-worker-secret" not in response.content
     assert b"foreign-secret-error" not in response.content
+
+
+def test_run_detail_shows_step_timing_and_lease_fields(client):
+    membership = MembershipFactory()
+    workflow = _make_workflow(membership.organization)
+    run = start_run(organization=membership.organization, workflow_id=workflow.id)
+    step = run.steps.get()
+    step.status = "running"
+    step.attempts = 1
+    step.worker_id = "worker-1"
+    step.started_at = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    step.finished_at = datetime(2026, 1, 2, 3, 5, 5, tzinfo=UTC)
+    step.next_attempt_at = datetime(2026, 1, 2, 3, 6, 5, tzinfo=UTC)
+    step.leased_until = datetime(2026, 1, 2, 3, 9, 5, tzinfo=UTC)
+    step.save(
+        update_fields=[
+            "status",
+            "attempts",
+            "worker_id",
+            "started_at",
+            "finished_at",
+            "next_attempt_at",
+            "leased_until",
+        ]
+    )
+    client.force_login(membership.user)
+
+    response = client.get(reverse("executions:detail", args=[run.id]))
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert "2026-01-02 03:04:05" in content
+    assert "2026-01-02 03:05:05" in content
+    assert "2026-01-02 03:06:05" in content
+    assert "2026-01-02 03:09:05" in content
