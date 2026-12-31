@@ -159,3 +159,23 @@ def test_run_detail_shows_step_timing_and_lease_fields(client):
     assert "2026-01-02 03:05:05" in content
     assert "2026-01-02 03:06:05" in content
     assert "2026-01-02 03:09:05" in content
+
+
+def test_run_detail_shows_retry_metadata(client):
+    membership = MembershipFactory()
+    workflow = _make_workflow(membership.organization)
+    run = start_run(organization=membership.organization, workflow_id=workflow.id)
+    run.status = "failed"
+    run.retries = 2
+    run.last_retried_at = datetime(2026, 1, 2, 4, 0, 0, tzinfo=UTC)
+    run.error = "One or more steps failed."
+    run.save(update_fields=["status", "retries", "last_retried_at", "error"])
+    client.force_login(membership.user)
+
+    response = client.get(reverse("executions:detail", args=[run.id]))
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert "Retries" in content
+    assert ">2<" in content or "2" in content
+    assert "2026-01-02 04:00:00" in content

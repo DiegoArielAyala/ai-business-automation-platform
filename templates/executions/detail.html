@@ -30,6 +30,8 @@
       <div><dt class="text-slate-500">Created</dt><dd class="font-medium text-slate-900">{{ run.created_at|date:"Y-m-d H:i:s" }}</dd></div>
       <div><dt class="text-slate-500">Started</dt><dd class="font-medium text-slate-900">{% if run.started_at %}{{ run.started_at|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</dd></div>
       <div><dt class="text-slate-500">Finished</dt><dd class="font-medium text-slate-900">{% if run.finished_at %}{{ run.finished_at|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</dd></div>
+      <div><dt class="text-slate-500">Retries</dt><dd class="font-medium text-slate-900">{{ run.retries }}</dd></div>
+      <div><dt class="text-slate-500">Last retried</dt><dd class="font-medium text-slate-900">{% if run.last_retried_at %}{{ run.last_retried_at|date:"Y-m-d H:i:s" }}{% else %}-{% endif %}</dd></div>
       {% if run.error %}<div><dt class="text-slate-500">Error</dt><dd class="break-words font-medium text-rose-700">{{ run.error }}</dd></div>{% endif %}
     </dl>
   </div>
