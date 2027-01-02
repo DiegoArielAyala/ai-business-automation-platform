@@ -44,6 +44,31 @@ def test_run_list_shows_only_active_organization_runs(client):
     assert f"Run {foreign_run.id}" not in content
 
 
+def test_run_list_filters_by_status_within_organization(client):
+    own = MembershipFactory()
+    foreign = MembershipFactory()
+    workflow = _make_workflow(own.organization)
+    failed = start_run(organization=own.organization, workflow_id=workflow.id)
+    failed.status = "failed"
+    failed.save(update_fields=["status"])
+    succeeded = start_run(organization=own.organization, workflow_id=workflow.id)
+    succeeded.status = "succeeded"
+    succeeded.save(update_fields=["status"])
+    foreign_workflow = _make_workflow(foreign.organization)
+    foreign_failed = start_run(organization=foreign.organization, workflow_id=foreign_workflow.id)
+    foreign_failed.status = "failed"
+    foreign_failed.save(update_fields=["status"])
+    client.force_login(own.user)
+
+    response = client.get(reverse("executions:list"), {"status": "failed"})
+
+    content = response.content.decode()
+    assert response.status_code == 200
+    assert f"Run {failed.id}" in content
+    assert f"Run {succeeded.id}" not in content
+    assert f"Run {foreign_failed.id}" not in content
+
+
 def test_run_detail_requires_authentication(client):
     response = client.get(reverse("executions:detail", args=[1]))
     assert response.status_code == 302

@@ -64,13 +64,15 @@ def get_run(*, organization, run_id):
     )
 
 
-def list_runs(*, organization, workflow_id=None):
-    """List runs for the active organization, optionally filtered by workflow."""
+def list_runs(*, organization, workflow_id=None, status=None):
+    """List runs for the active organization, optionally filtered."""
     runs = WorkflowRun.objects.for_organization(organization).select_related(
         "workflow", "workflow_version"
     )
     if workflow_id is not None:
         runs = runs.filter(workflow_id=workflow_id)
+    if status in WorkflowRun.Status.values:
+        runs = runs.filter(status=status)
     return runs
 
 

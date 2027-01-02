@@ -7,6 +7,7 @@ from django.http import Http404
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
+from .models import WorkflowRun
 from .services import get_run, list_runs, retry_run
 
 
@@ -29,11 +30,18 @@ def run_list(request):
             workflow_id_int = int(workflow_id)
         except (TypeError, ValueError):
             workflow_id_int = None
-    runs = list_runs(organization=organization, workflow_id=workflow_id_int)
+    status = request.GET.get("status") or None
+    runs = list_runs(organization=organization, workflow_id=workflow_id_int, status=status)
     return render(
         request,
         "executions/list.html",
-        {"organization": organization, "runs": runs, "workflow_id": workflow_id_int},
+        {
+            "organization": organization,
+            "runs": runs,
+            "workflow_id": workflow_id_int,
+            "status": status,
+            "status_choices": WorkflowRun.Status.choices,
+        },
     )
 
 
